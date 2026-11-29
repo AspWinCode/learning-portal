@@ -422,6 +422,12 @@ export const parentDashboardApi = {
     const response = await api.get('/api/parent-dashboard/summary');
     return response.data;
   },
+  getLessonReviews: async (studentId: number, parentUserId?: number): Promise<import('../types').TrainerLessonReview[]> => {
+    const response = await api.get(`/api/parent-dashboard/lesson-reviews/${studentId}`, {
+      params: parentUserId ? { parent_user_id: parentUserId } : undefined,
+    });
+    return response.data;
+  },
   getPreview: async (parentId: number): Promise<{ parent: { id: number; full_name: string; email: string }; summary: ParentDashboardSummary }> => {
     const response = await api.get(`/api/parent-dashboard/preview/${parentId}`);
     return response.data;

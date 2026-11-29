@@ -1,11 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi_cache.decorator import cache
 from sqlalchemy.orm import Session
 
 from app import auth
 from app.cache import CACHE_NS_PARENT_DASHBOARD
 from app.database import get_db
-from app.models import User, UserRole
+from app.models import Student, TrainerLessonReview, User, UserRole
 from app.routers.action_log import log_action
 from app.schemas.owner_workspace import (
     OwnerWorkspaceWebPushStatusResponse,
@@ -21,6 +21,7 @@ from app.schemas.parent_dashboard import (
     ParentQuestionCreate,
     ParentQuestionResponse,
 )
+from app.schemas.trainer_lesson_reviews import TrainerLessonReviewResponse
 from app.services.nps import get_nps_prompt_status, submit_nps_response
 from app.services.parent_dashboard import (
     build_parent_dashboard_summary,
@@ -73,6 +74,33 @@ async def get_parent_dashboard_summary(
 ):
     _require_parent(current_user)
     return build_parent_dashboard_summary(db, current_user.id)
+
+
+@router.get("/lesson-reviews/{student_id}", response_model=list[TrainerLessonReviewResponse])
+async def get_parent_lesson_reviews(
+    student_id: int,
+    parent_user_id: int | None = Query(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(auth.get_current_active_user),
+):
+    """Оценки за занятия, доступные родителю в кабинете и в режиме предпросмотра."""
+    effective_parent_id = current_user.id
+    if auth.resolve_effective_role(current_user) != UserRole.PARENT:
+        if not parent_user_id or not auth.has_permission(current_user, "users.access"):
+            raise HTTPException(status_code=403, detail="Not enough permissions")
+        parent = db.query(User).filter(User.id == parent_user_id, User.role == UserRole.PARENT).first()
+        if parent is None:
+            raise HTTPException(status_code=404, detail="Parent not found")
+        effective_parent_id = parent.id
+    student = db.query(Student).filter(Student.id == student_id, Student.parent_id == effective_parent_id).first()
+    if student is None:
+        raise HTTPException(status_code=404, detail="Student not found")
+    return (
+        db.query(TrainerLessonReview)
+        .filter(TrainerLessonReview.student_id == student_id)
+        .order_by(TrainerLessonReview.lesson_date.desc(), TrainerLessonReview.start_time.desc())
+        .all()
+    )
 
 
 @router.post("/questions", response_model=ParentQuestionResponse)

@@ -67,6 +67,7 @@ const ParentDashboardPage: React.FC<ParentDashboardPageProps> = ({ previewParent
   const [characteristics, setCharacteristics] = useState<Record<number, any[]>>({});
   const [codelab, setCodelab] = useState<Record<number, CodelabStudentProgress | null>>({});
   const [attendance, setAttendance] = useState<Record<number, AttendanceSummary>>({});
+  const [lessonReviews, setLessonReviews] = useState<Record<number, import('../types').TrainerLessonReview[]>>({});
   const [templates, setTemplates] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -82,8 +83,9 @@ const ParentDashboardPage: React.FC<ParentDashboardPageProps> = ({ previewParent
         characteristicsApi.getPublishedForStudent(student.id),
         studentsApi.getAttendances(student.id, 80),
         getStudentCodelabProgress(student.id),
+        parentDashboardApi.getLessonReviews(student.id, previewParentId),
       ]);
-      const [progressResult, dynamicsResult, comparisonResult, characteristicsResult, attendanceResult, codelabResult] = requests;
+      const [progressResult, dynamicsResult, comparisonResult, characteristicsResult, attendanceResult, codelabResult, lessonReviewsResult] = requests;
       if (progressResult.status === 'fulfilled') setProgress((v) => ({ ...v, [student.id]: progressResult.value }));
       else nextErrors.push(`${student.full_name}: не удалось загрузить прогресс`);
       if (dynamicsResult.status === 'fulfilled') setDynamics((v) => ({ ...v, [student.id]: dynamicsResult.value.dynamics || [] }));
@@ -95,6 +97,7 @@ const ParentDashboardPage: React.FC<ParentDashboardPageProps> = ({ previewParent
         setAttendance((v) => ({ ...v, [student.id]: { total: rows.length, attended, missed: rows.length - attended } }));
       }
       if (codelabResult.status === 'fulfilled') setCodelab((v) => ({ ...v, [student.id]: codelabResult.value.started ? codelabResult.value : null }));
+      if (lessonReviewsResult.status === 'fulfilled') setLessonReviews((v) => ({ ...v, [student.id]: lessonReviewsResult.value }));
     }));
     setDetailErrors(nextErrors);
   };
@@ -129,6 +132,7 @@ const ParentDashboardPage: React.FC<ParentDashboardPageProps> = ({ previewParent
   const selectedProgress = selectedId ? progress[selectedId] : null;
   const selectedAttendance = selectedId ? attendance[selectedId] : undefined;
   const selectedCodelab = selectedId ? codelab[selectedId] : null;
+  const selectedLessonReviews = selectedId ? lessonReviews[selectedId] || [] : [];
   const selectedComparison = selectedId ? comparisons[selectedId] : undefined;
   const selectedCharacteristics = selectedId ? characteristics[selectedId] || [] : [];
   const latestCharacteristic = selectedCharacteristics[selectedCharacteristics.length - 1];
@@ -147,6 +151,10 @@ const ParentDashboardPage: React.FC<ParentDashboardPageProps> = ({ previewParent
   }, [ratingLabels, selectedComparison]);
   const gradePoints = selectedId ? (dynamics[selectedId] || []).map((point) => ({ month: shortDate(point.month), average: Number(point.average_grade) })) : [];
   const averageGrade = selectedProgress && Number.isFinite(Number(selectedProgress.average_grade)) ? Number(selectedProgress.average_grade) : null;
+  const lessonAverageGrade = selectedLessonReviews.length
+    ? selectedLessonReviews.reduce((sum, item) => sum + Number(item.grade), 0) / selectedLessonReviews.length
+    : null;
+  const displayedAverageGrade = lessonAverageGrade ?? averageGrade;
   const progressValue = selectedProgress && Number.isFinite(Number(selectedProgress.progress_percent)) ? percent(Number(selectedProgress.progress_percent)) : null;
   const solved = selectedCodelab?.courses.reduce((sum, course) => sum + course.tasks_solved, 0) || 0;
   const tasksTotal = selectedCodelab?.courses.reduce((sum, course) => sum + course.tasks_total, 0) || 0;
@@ -183,7 +191,7 @@ const ParentDashboardPage: React.FC<ParentDashboardPageProps> = ({ previewParent
           <Grid item xs={12} sm={6} lg={3}><Card sx={{ height: '100%' }}><CardTitle icon={<CalendarMonth />} title="Следующее занятие" action={<Button size="small" endIcon={<ChevronRight />} onClick={() => navigate('/parent-dashboard')}>Расписание</Button>} />{nearest ? <><Typography variant="h6" fontWeight={850}>{new Date(nearest.lesson_date).toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' })}</Typography><Typography variant="h5" sx={{ color: purple, fontWeight: 850, mt: .5 }}>{timeOnly(nearest.start_time)}</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{nearest.group_name}</Typography><Typography variant="body2" color="text.secondary">{nearest.trainer_name || 'Преподаватель не указан'}</Typography></> : <Empty>Ближайшие занятия пока не запланированы.</Empty>}</Card></Grid>
           <Grid item xs={12} sm={6} lg={3}><Card sx={{ height: '100%' }}><CardTitle icon={<AccountBalanceWallet />} title="Баланс обучения" action={<Payment />} />{balance === null ? <Empty>Данные о балансе пока недоступны.</Empty> : <><Typography variant="h5" fontWeight={850} color={balance < 0 ? 'error.main' : 'success.main'}>{balance < 0 ? `Задолженность ${money(balance)}` : `${balance.toLocaleString('ru-RU')} ₽`}</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Следующая оплата: {dateOnly(selectedSummary?.next_payment_date)}</Typography>{selectedSummary?.payment_link && <Button fullWidth variant="contained" sx={{ mt: 2 }} href={selectedSummary.payment_link} target="_blank" rel="noreferrer">Перейти к оплате</Button>}</>}</Card></Grid>
           <Grid item xs={12} sm={6} lg={3}><Card sx={{ height: '100%' }}><CardTitle icon={<AssignmentTurnedIn />} title="Освоение программы" />{progressValue === null ? <Empty>Данные о прогрессе пока недоступны.</Empty> : <><Typography variant="h5" fontWeight={850}>{progressValue}%</Typography><LinearProgress variant="determinate" value={progressValue} sx={{ mt: 2, height: 9, borderRadius: 5 }} /><Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>{selectedProgress.graded_topics ? `Оценено тем: ${selectedProgress.graded_topics} из ${selectedProgress.total_topics || '—'}` : 'Оценки по темам пока не выставлены'}</Typography></>}</Card></Grid>
-          <Grid item xs={12} sm={6} lg={3}><Card sx={{ height: '100%' }}><CardTitle icon={<Star />} title="Успеваемость" action={<Button size="small" endIcon={<ArrowForward />} onClick={() => navigate('/grades')}>Все оценки</Button>} />{averageGrade === null ? <Empty>Оценки пока не выставлены.</Empty> : <><Typography variant="h4" fontWeight={850}>{averageGrade.toLocaleString('ru-RU')}<Typography component="span" color="text.secondary" fontSize="1rem"> / 5</Typography></Typography><Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Средняя оценка · {selectedProgress.graded_topics || 0} оценок по темам</Typography></>}</Card></Grid>
+          <Grid item xs={12} sm={6} lg={3}><Card sx={{ height: '100%' }}><CardTitle icon={<Star />} title="Успеваемость" action={<Button size="small" endIcon={<ArrowForward />} onClick={() => navigate('/grades')}>Все оценки</Button>} />{displayedAverageGrade === null ? <Empty>Оценки пока не выставлены.</Empty> : <><Typography variant="h4" fontWeight={850}>{displayedAverageGrade.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}<Typography component="span" color="text.secondary" fontSize="1rem"> / 5</Typography></Typography><Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{lessonAverageGrade !== null ? `Средняя оценка за занятия · ${selectedLessonReviews.length}` : `Средняя оценка · ${selectedProgress?.graded_topics || 0} оценок по темам`}</Typography></>}</Card></Grid>
         </Grid>
         <Grid container spacing={2} sx={{ mt: 0 }}>
           <Grid item xs={12} lg={7}><Card sx={{ height: '100%' }}><CardTitle icon={<Insights />} title="Динамика успеваемости" />{gradePoints.length < 2 ? <Empty>Недостаточно данных для графика динамики.</Empty> : <Box sx={{ height: 300, width: '100%' }}><ResponsiveContainer><LineChart data={gradePoints} margin={{ top: 12, right: 12, left: -18, bottom: 4 }}><CartesianGrid strokeDasharray="3 3" stroke="#eee" /><XAxis dataKey="month" tick={{ fontSize: 12 }} /><YAxis domain={[0, 5]} tick={{ fontSize: 12 }} /><Tooltip formatter={(value) => [`${value} из 5`, 'Средняя оценка']} /><Line type="monotone" dataKey="average" stroke={purple} strokeWidth={3} dot={{ r: 4 }} /></LineChart></ResponsiveContainer></Box>}</Card></Grid>

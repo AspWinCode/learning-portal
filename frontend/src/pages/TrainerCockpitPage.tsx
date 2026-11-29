@@ -246,7 +246,7 @@ const TrainerCockpitPage: React.FC = () => {
             </Card>
           </Grid>
 
-          <Grid item xs={12}>
+          <Grid item xs={12} lg={7}>
             <Card>
               <CardContent>
                 <Typography variant="h6" sx={{ mb: 2 }}>

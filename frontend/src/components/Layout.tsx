@@ -352,7 +352,8 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   // В режиме просмотра родителя оболочка тоже должна быть родительской.
   // Токен остаётся сотрудническим: меняется только навигация, а не права сессии.
   const isParentPreview = location.pathname.startsWith('/parent-dashboard/preview/');
-  const role = isParentPreview ? 'parent' : getEffectiveRole(user);
+  const isParentArea = isParentPreview || location.pathname.startsWith('/parent/');
+  const role = isParentArea ? 'parent' : getEffectiveRole(user);
   const isAdminLike = role === 'admin' || role === 'owner';
   const canAccessGroups = hasPermission(user, 'groups.access');
   const canAccessPrograms = hasPermission(user, 'programs.access');
@@ -535,7 +536,7 @@ items.push({ text: 'Задачи', icon: <Assignment />, path: '/tasks' });
   if (canAccessAgile && !permissionExpandedMenuItems.some(i => i.path === '/agile')) {
     permissionExpandedMenuItems.push({ text: 'IT-проекты', icon: <RocketLaunch />, path: '/agile' });
   }
-  const baseVisibleMenuItems = isParentPreview
+  const baseVisibleMenuItems = isParentArea
     ? permissionFilteredMenuItems
     : canAccessOwnerWorkspace
       ? permissionExpandedMenuItems
@@ -556,7 +557,7 @@ items.push({ text: 'Задачи', icon: <Assignment />, path: '/tasks' });
   };
 
   const appBarPageTitle =
-    ((isParentPreview || (role === 'parent' && location.pathname === '/parent-dashboard')) ? 'Кабинет родителя' : null) ??
+    ((isParentArea || (role === 'parent' && location.pathname === '/parent-dashboard')) ? 'Кабинет родителя' : null) ??
     effectiveMenuItems.find((item) => item.path === location.pathname)?.text ??
     (location.pathname === '/calendar' ? 'Календарь' : null) ??
     (location.pathname.startsWith('/owner-workspace/counterparties') ? 'Контрагенты' : null) ??
@@ -582,7 +583,7 @@ items.push({ text: 'Задачи', icon: <Assignment />, path: '/tasks' });
 
   // Секции навбара для дополнительных ролей пользователя
   const extraRoleSections = React.useMemo(() => {
-    if (isParentPreview) return [];
+    if (isParentArea) return [];
     const extra = (user?.extra_roles || []).filter(r => EXTRA_ROLE_NAV_ITEMS[r]);
     return extra.map(r => ({
       id: `extra-${r}`,
@@ -592,7 +593,7 @@ items.push({ text: 'Задачи', icon: <Assignment />, path: '/tasks' });
       ),
     })).filter(s => s.items.length > 0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isParentPreview, user?.extra_roles, visibleMenuItems.map(i => i.path).join(',')]);
+  }, [isParentArea, user?.extra_roles, visibleMenuItems.map(i => i.path).join(',')]);
 
   const allGroupedPaths = new Set(NAV_GROUPS.flatMap(g => [...g.paths]));
   const grouped = NAV_GROUPS.map(g => {

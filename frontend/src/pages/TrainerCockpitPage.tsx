@@ -15,7 +15,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  Divider,
   FormControlLabel,
   Grid,
   LinearProgress,
@@ -31,9 +30,6 @@ import { useTrainerCockpitStore } from '../stores/trainerCockpitStore';
 
 type AttendanceDraft = Record<number, boolean>;
 
-const formatLessonLabel = (slot: TrainerLessonSlot) =>
-  `${slot.start_time.slice(0, 5)}-${slot.end_time.slice(0, 5)} • ${slot.group_name}`;
-
 const TrainerCockpitPage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -48,6 +44,7 @@ const TrainerCockpitPage: React.FC = () => {
   const [attendanceDialogOpen, setAttendanceDialogOpen] = useState(false);
   const [attendanceSlot, setAttendanceSlot] = useState<TrainerLessonSlot | null>(null);
   const [attendanceDraft, setAttendanceDraft] = useState<AttendanceDraft>({});
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState(today);
   const [pageError, setPageError] = useState<string | null>(null);
   const [pageInfo, setPageInfo] = useState<string | null>(null);
 
@@ -136,12 +133,11 @@ const TrainerCockpitPage: React.FC = () => {
   const todayLessons = todayLessonsQuery.data ?? [];
   const upcomingLessons = upcomingLessonsQuery.data ?? [];
   const summary = summaryQuery.data;
-  const totalStudentsToday = todayLessons.reduce((total, slot) => total + slot.students.length, 0);
-  const markedStudentsToday = todayLessons.reduce(
-    (total, slot) => total + slot.students.filter((student) => student.attended !== null && student.attended !== undefined).length,
-    0,
-  );
-  const nextLesson = upcomingLessons[0];
+  const calendarDates = [today, ...upcomingDates];
+  const calendarLessons = [...todayLessons, ...upcomingLessons]
+    .filter((slot, index, slots) => slots.findIndex((candidate) => `${candidate.lesson_date}-${candidate.group_id}-${candidate.start_time}` === `${slot.lesson_date}-${slot.group_id}-${slot.start_time}`) === index)
+    .filter((slot) => slot.lesson_date === selectedCalendarDate)
+    .sort((a, b) => a.start_time.localeCompare(b.start_time));
 
   return (
     <Layout>
@@ -153,81 +149,59 @@ const TrainerCockpitPage: React.FC = () => {
           </Stack>
         )}
 
-        <Grid container spacing={1.5}>
-          {[
-            { label: 'Занятий сегодня', value: todayLessons.length, hint: todayLessons.length ? 'по расписанию' : 'свободный день' },
-            { label: 'Учеников сегодня', value: totalStudentsToday, hint: markedStudentsToday ? `отмечено ${markedStudentsToday}` : 'посещаемость не отмечена' },
-            { label: 'Нужно оценить', value: summary?.todo_grade_items.length ?? 0, hint: 'по последним занятиям' },
-            { label: 'На проверке', value: pendingCount, hint: nextLesson ? `далее ${nextLesson.start_time.slice(0, 5)}` : 'новых работ нет' },
-          ].map((metric) => (
-            <Grid item xs={6} md={3} key={metric.label}>
-              <Card sx={{ height: '100%' }}>
-                <CardContent sx={{ '&:last-child': { pb: 2 } }}>
-                  <Typography variant="body2" color="text.secondary">{metric.label}</Typography>
-                  <Typography variant="h4" sx={{ mt: 0.5, fontWeight: 800 }}>{metric.value}</Typography>
-                  <Typography variant="caption" color="text.secondary">{metric.hint}</Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-          ))}
-        </Grid>
-
         <Grid container spacing={2}>
-          <Grid item xs={12} lg={7}>
+          <Grid item xs={12} lg={8}>
             <Card>
               <CardContent>
-                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
-                  <Typography variant="h6">Сегодня</Typography>
-                  <Chip
-                    label={format(new Date(`${today}T00:00:00`), 'd MMMM, EEEE', { locale: ru })}
-                    color="primary"
-                    variant="outlined"
-                  />
+                <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'flex-start', sm: 'center' }} spacing={1.5} sx={{ mb: 2 }}>
+                  <Box>
+                    <Typography variant="h5">Расписание тренера</Typography>
+                    <Typography variant="body2" color="text.secondary">Выберите день и открывайте нужное действие прямо из занятия.</Typography>
+                  </Box>
+                  <Button variant="outlined" onClick={() => navigate('/lessons')}>Полное расписание</Button>
                 </Stack>
-                {todayLessonsQuery.isLoading ? (
-                  <LinearProgress />
-                ) : todayLessons.length === 0 ? (
-                  <Typography color="text.secondary">На сегодня занятий нет.</Typography>
+                <Stack direction="row" spacing={1} sx={{ overflowX: 'auto', pb: 1, mb: 1 }}>
+                  {calendarDates.map((date) => (
+                    <Button
+                      key={date}
+                      size="small"
+                      variant={selectedCalendarDate === date ? 'contained' : 'outlined'}
+                      onClick={() => setSelectedCalendarDate(date)}
+                      sx={{ minWidth: 112, flexShrink: 0 }}
+                    >
+                      {date === today ? 'Сегодня' : format(new Date(`${date}T00:00:00`), 'EEE, d MMM', { locale: ru })}
+                    </Button>
+                  ))}
+                </Stack>
+                {todayLessonsQuery.isLoading || upcomingLessonsQuery.isLoading ? <LinearProgress /> : calendarLessons.length === 0 ? (
+                  <Box sx={{ py: 5, textAlign: 'center' }}><Typography color="text.secondary">На этот день занятий нет.</Typography></Box>
                 ) : (
                   <Stack spacing={1.5}>
-                    {todayLessons.map((slot) => {
+                    {calendarLessons.map((slot) => {
                       const markedCount = slot.students.filter((student) => student.attended !== null && student.attended !== undefined).length;
                       return (
                         <Card key={`${slot.lesson_date}-${slot.group_id}-${slot.start_time}`} variant="outlined">
                           <CardContent>
-                            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} justifyContent="space-between">
-                              <Box>
-                                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-                                  {formatLessonLabel(slot)}
-                                </Typography>
-                                <Typography variant="body2" color="text.secondary">
-                                  {slot.program_name || 'Без программы'} • {slot.students.length} учеников
-                                </Typography>
-                                <Typography variant="body2" color="text.secondary">
-                                  Отмечено: {markedCount} из {slot.students.length}
-                                </Typography>
+                            <Grid container spacing={2} alignItems="center">
+                              <Grid item xs={12} sm={2}>
+                                <Typography variant="h6">{slot.start_time.slice(0, 5)}</Typography>
+                                <Typography variant="caption" color="text.secondary">до {slot.end_time.slice(0, 5)}</Typography>
+                              </Grid>
+                              <Grid item xs={12} sm={7}>
+                                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{slot.group_name}</Typography>
+                                <Typography variant="body2" color="text.secondary">{slot.program_name || 'Без программы'} • {slot.students.length} учен.</Typography>
                                 <Stack direction="row" spacing={0.5} flexWrap="wrap" sx={{ mt: 1 }}>
-                                  {slot.students.slice(0, 4).map((student) => (
-                                    <Chip
-                                      key={student.id}
-                                      size="small"
-                                      label={student.full_name}
-                                      color={student.attended === true ? 'success' : student.attended === false ? 'error' : 'default'}
-                                      variant="outlined"
-                                    />
-                                  ))}
-                                  {slot.students.length > 4 ? <Chip size="small" label={`+${slot.students.length - 4}`} /> : null}
+                                  {slot.students.map((student) => <Chip key={student.id} size="small" label={student.full_name} color={student.attended === true ? 'success' : student.attended === false ? 'error' : 'default'} variant="outlined" />)}
                                 </Stack>
-                              </Box>
-                              <Stack direction="row" spacing={1} flexWrap="wrap" justifyContent="flex-end">
-                                <Button variant="outlined" onClick={() => openAttendanceDialog(slot)}>
-                                  Отметить
-                                </Button>
-                                <Button variant="contained" onClick={() => openTrainerGrades(slot)}>
-                                  Оценки
-                                </Button>
-                              </Stack>
-                            </Stack>
+                                <Typography variant="caption" color="text.secondary">Посещаемость: {markedCount} из {slot.students.length}</Typography>
+                              </Grid>
+                              <Grid item xs={12} sm={3}>
+                                <Stack spacing={1}>
+                                  <Button fullWidth variant="outlined" onClick={() => openAttendanceDialog(slot)}>Посещаемость</Button>
+                                  <Button fullWidth variant="contained" onClick={() => openTrainerGrades(slot)}>Оценки</Button>
+                                </Stack>
+                              </Grid>
+                            </Grid>
                           </CardContent>
                         </Card>
                       );
@@ -238,75 +212,18 @@ const TrainerCockpitPage: React.FC = () => {
             </Card>
           </Grid>
 
-          <Grid item xs={12} lg={5}>
+          <Grid item xs={12} lg={4}>
             <Card sx={{ height: '100%' }}>
               <CardContent>
-                <Typography variant="h6" sx={{ mb: 2 }}>
-                  Надо сделать
-                </Typography>
-                {summaryQuery.isLoading ? (
-                  <LinearProgress />
-                ) : (
-                  <Stack spacing={2}>
-                    <Box>
-                      <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                        Без оценок за последние 2 занятия
-                      </Typography>
-                      {summary?.todo_grade_items.length ? (
-                        <Stack spacing={1}>
-                          {summary.todo_grade_items.slice(0, 6).map((item) => (
-                            <Card key={item.student_id} variant="outlined">
-                              <CardContent sx={{ '&:last-child': { pb: 2 } }}>
-                                <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                                  <Box>
-                                    <Typography sx={{ fontWeight: 700 }}>{item.student_name}</Typography>
-                                    <Typography variant="body2" color="text.secondary">
-                                      {item.group_name || 'Без группы'} • пропущено оценок: {item.lessons_without_grade_count}
-                                    </Typography>
-                                  </Box>
-                                  <Button size="small" onClick={() => navigate('/trainer-grades')}>
-                                    Оценить
-                                  </Button>
-                                </Stack>
-                              </CardContent>
-                            </Card>
-                          ))}
-                        </Stack>
-                      ) : (
-                        <Typography color="text.secondary">Хвостов по оценкам нет.</Typography>
-                      )}
-                    </Box>
-                    <Divider />
-                    <Box>
-                      <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                        Характеристики в draft
-                      </Typography>
-                      {summary?.draft_characteristics.length ? (
-                        <Stack spacing={1}>
-                          {summary.draft_characteristics.slice(0, 6).map((item) => (
-                            <Card key={item.characteristic_id} variant="outlined">
-                              <CardContent sx={{ '&:last-child': { pb: 2 } }}>
-                                <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                                  <Box>
-                                    <Typography sx={{ fontWeight: 700 }}>{item.student_name}</Typography>
-                                    <Typography variant="body2" color="text.secondary">
-                                      {String(item.month).padStart(2, '0')}/{item.year}
-                                    </Typography>
-                                  </Box>
-                                  <Button size="small" onClick={() => navigate('/characteristics')}>
-                                    Открыть
-                                  </Button>
-                                </Stack>
-                              </CardContent>
-                            </Card>
-                          ))}
-                        </Stack>
-                      ) : (
-                        <Typography color="text.secondary">Черновиков нет.</Typography>
-                      )}
-                    </Box>
-                  </Stack>
-                )}
+                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
+                  <Typography variant="h6">Фокус тренера</Typography>
+                  <Chip label={`${summary?.todo_grade_items.length ?? 0} задач`} color="primary" size="small" />
+                </Stack>
+                <Stack spacing={1.5}>
+                  <Card variant="outlined"><CardContent sx={{ '&:last-child': { pb: 2 } }}><Typography sx={{ fontWeight: 700 }}>Нужно оценить</Typography><Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{summary?.todo_grade_items.length ?? 0} учеников ждут оценки</Typography><Button size="small" onClick={() => navigate('/trainer-grades')}>Открыть оценки</Button></CardContent></Card>
+                  <Card variant="outlined"><CardContent sx={{ '&:last-child': { pb: 2 } }}><Typography sx={{ fontWeight: 700 }}>Характеристики</Typography><Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{summary?.draft_characteristics.length ?? 0} черновиков на согласование</Typography><Button size="small" onClick={() => navigate('/characteristics')}>Открыть раздел</Button></CardContent></Card>
+                  <Card variant="outlined"><CardContent sx={{ '&:last-child': { pb: 2 } }}><Typography sx={{ fontWeight: 700 }}>Работы учеников</Typography><Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{pendingCount ? `${pendingCount} работ на проверке` : 'Новых работ на проверке нет'}</Typography><Button size="small" onClick={() => navigate('/trainer/submissions')}>Перейти к работам</Button></CardContent></Card>
+                </Stack>
               </CardContent>
             </Card>
           </Grid>

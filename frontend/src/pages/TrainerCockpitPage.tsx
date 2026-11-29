@@ -138,7 +138,6 @@ const TrainerCockpitPage: React.FC = () => {
     .filter((slot, index, slots) => slots.findIndex((candidate) => `${candidate.lesson_date}-${candidate.group_id}-${candidate.start_time}` === `${slot.lesson_date}-${slot.group_id}-${slot.start_time}`) === index)
     .filter((slot) => slot.lesson_date === selectedCalendarDate)
     .sort((a, b) => a.start_time.localeCompare(b.start_time));
-  const myStudents = summary?.my_students ?? [];
 
   return (
     <Layout>
@@ -232,98 +231,17 @@ const TrainerCockpitPage: React.FC = () => {
           <Grid item xs={12} lg={5}>
             <Card>
               <CardContent>
-                <Typography variant="h6" sx={{ mb: 2 }}>
-                  Работы учеников
-                </Typography>
-                {submissionsQuery.isLoading ? (
-                  <LinearProgress />
-                ) : (
-                  <Stack spacing={1.5}>
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      <Typography color="text.secondary">Решённых задач:</Typography>
-                      <Typography sx={{ fontWeight: 700 }}>{solvedTasksCount}</Typography>
-                    </Stack>
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      <Typography color="text.secondary">На проверке:</Typography>
-                      <Typography sx={{ fontWeight: 700 }}>{pendingCount}</Typography>
-                    </Stack>
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      <Typography color="text.secondary">На доработке у ученика:</Typography>
-                      <Typography sx={{ fontWeight: 700 }}>{revisionCount}</Typography>
-                    </Stack>
-                    <Button variant="outlined" onClick={() => navigate('/trainer/submissions')} sx={{ alignSelf: 'flex-start' }}>
-                      Перейти к проверке
-                    </Button>
-                  </Stack>
-                )}
-              </CardContent>
-            </Card>
-          </Grid>
-
-          <Grid item xs={12} lg={6}>
-            <Card>
-              <CardContent>
-                <Typography variant="h6" sx={{ mb: 2 }}>
-                  Мои ученики
-                </Typography>
-                {summaryQuery.isLoading ? (
-                  <LinearProgress />
-                ) : (
-                  <Stack spacing={1.5}>
-                    {myStudents.slice(0, 6).map((item) => (
-                      <Card key={item.student_id} variant="outlined">
-                        <CardContent sx={{ '&:last-child': { pb: 2 } }}>
-                          <Stack spacing={1}>
-                            <Stack direction="row" justifyContent="space-between" alignItems="center">
-                              <Box>
-                                <Typography sx={{ fontWeight: 700 }}>{item.student_name}</Typography>
-                                <Typography variant="body2" color="text.secondary">
-                                  {item.group_name || 'Без группы'} • {item.program_name || 'Программа не назначена'}
-                                </Typography>
-                              </Box>
-                              <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                                {item.progress_percent}%
-                              </Typography>
-                            </Stack>
-                            <LinearProgress variant="determinate" value={item.progress_percent} />
-                            <Typography variant="caption" color="text.secondary">
-                              Тем оценено: {item.graded_topics} из {item.total_topics}
-                            </Typography>
-                            {item.ai_insight?.weak_zone ? (
-                              <Typography variant="caption" color="warning.main">
-                                Слабая зона: {item.ai_insight.weak_zone.topic_name} ({item.ai_insight.weak_zone.average_grade.toFixed(1)})
-                              </Typography>
-                            ) : null}
-                            {item.ai_insight?.dropout_risk ? (
-                              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                                <Chip
-                                  size="small"
-                                  label={`Риск: ${item.ai_insight.dropout_risk.level}`}
-                                  color={
-                                    item.ai_insight.dropout_risk.level === 'high'
-                                      ? 'error'
-                                      : item.ai_insight.dropout_risk.level === 'medium'
-                                      ? 'warning'
-                                      : 'success'
-                                  }
-                                  variant="outlined"
-                                />
-                                <Typography variant="caption" color="text.secondary">
-                                  {item.ai_insight.dropout_risk.recommended_action}
-                                </Typography>
-                              </Stack>
-                            ) : null}
-                          </Stack>
-                        </CardContent>
-                      </Card>
-                    ))}
-                    {myStudents.length > 6 ? (
-                      <Button variant="outlined" onClick={() => navigate('/students')}>
-                        Показать всех учеников ({myStudents.length})
-                      </Button>
-                    ) : null}
-                  </Stack>
-                )}
+                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+                  <Typography variant="h6">Работы учеников</Typography>
+                  <Chip label={`${pendingCount} на проверке`} size="small" color={pendingCount ? 'warning' : 'default'} />
+                </Stack>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 1.5 }}>
+                  <Typography variant="body2" color="text.secondary">Решено: <b>{solvedTasksCount}</b></Typography>
+                  <Typography variant="body2" color="text.secondary">На доработке: <b>{revisionCount}</b></Typography>
+                </Stack>
+                <Button variant="outlined" onClick={() => navigate('/trainer/submissions')}>
+                  Перейти к проверке
+                </Button>
               </CardContent>
             </Card>
           </Grid>

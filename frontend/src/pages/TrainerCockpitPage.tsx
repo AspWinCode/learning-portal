@@ -138,6 +138,7 @@ const TrainerCockpitPage: React.FC = () => {
     .filter((slot, index, slots) => slots.findIndex((candidate) => `${candidate.lesson_date}-${candidate.group_id}-${candidate.start_time}` === `${slot.lesson_date}-${slot.group_id}-${slot.start_time}`) === index)
     .filter((slot) => slot.lesson_date === selectedCalendarDate)
     .sort((a, b) => a.start_time.localeCompare(b.start_time));
+  const myStudents = summary?.my_students ?? [];
 
   return (
     <Layout>
@@ -269,7 +270,7 @@ const TrainerCockpitPage: React.FC = () => {
                   <LinearProgress />
                 ) : (
                   <Stack spacing={1.5}>
-                    {(summary?.my_students ?? []).map((item) => (
+                    {myStudents.slice(0, 6).map((item) => (
                       <Card key={item.student_id} variant="outlined">
                         <CardContent sx={{ '&:last-child': { pb: 2 } }}>
                           <Stack spacing={1}>
@@ -316,40 +317,11 @@ const TrainerCockpitPage: React.FC = () => {
                         </CardContent>
                       </Card>
                     ))}
-                  </Stack>
-                )}
-              </CardContent>
-            </Card>
-          </Grid>
-
-          <Grid item xs={12} lg={6}>
-            <Card>
-              <CardContent>
-                <Typography variant="h6" sx={{ mb: 2 }}>
-                  Предстоящие занятия
-                </Typography>
-                {upcomingLessonsQuery.isLoading ? (
-                  <LinearProgress />
-                ) : upcomingLessons.length === 0 ? (
-                  <Typography color="text.secondary">На ближайшую неделю занятий нет.</Typography>
-                ) : (
-                  <Stack spacing={1}>
-                    {upcomingLessons.slice(0, 10).map((slot) => (
-                      <Card key={`${slot.lesson_date}-${slot.group_id}-${slot.start_time}`} variant="outlined">
-                        <CardContent sx={{ '&:last-child': { pb: 2 } }}>
-                          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                            <Box>
-                              <Typography sx={{ fontWeight: 700 }}>{slot.group_name}</Typography>
-                              <Typography variant="body2" color="text.secondary">
-                                {format(new Date(`${slot.lesson_date}T00:00:00`), 'd MMMM, EEEE', { locale: ru })} •{' '}
-                                {slot.start_time.slice(0, 5)}-{slot.end_time.slice(0, 5)}
-                              </Typography>
-                            </Box>
-                            <Chip label={`${slot.students.length} учен.`} size="small" />
-                          </Stack>
-                        </CardContent>
-                      </Card>
-                    ))}
+                    {myStudents.length > 6 ? (
+                      <Button variant="outlined" onClick={() => navigate('/students')}>
+                        Показать всех учеников ({myStudents.length})
+                      </Button>
+                    ) : null}
                   </Stack>
                 )}
               </CardContent>

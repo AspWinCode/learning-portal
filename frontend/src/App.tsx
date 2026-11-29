@@ -397,6 +397,14 @@ function App() {
               }
             />
             <Route
+              path="/parent/programs"
+              element={
+                <PrivateRoute requiredPermission="programs.access">
+                  <ProgramsRoute />
+                </PrivateRoute>
+              }
+            />
+            <Route
               path="/sales/dashboard"
               element={
                 <PrivateRoute requiredPermission="sales.access">
@@ -682,7 +690,23 @@ function App() {
               }
             />
             <Route
+              path="/parent/grades"
+              element={
+                <PrivateRoute requiredPermission="grades.access">
+                  <GradesPage />
+                </PrivateRoute>
+              }
+            />
+            <Route
               path="/characteristics"
+              element={
+                <PrivateRoute requiredPermission="characteristics.access">
+                  <CharacteristicsPage />
+                </PrivateRoute>
+              }
+            />
+            <Route
+              path="/parent/characteristics"
               element={
                 <PrivateRoute requiredPermission="characteristics.access">
                   <CharacteristicsPage />

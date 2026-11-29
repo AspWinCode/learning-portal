@@ -93,7 +93,7 @@ const SIDEBAR_SCROLL_STORAGE_KEY = 'sb_scroll_top';
 // Группы меню: id → массив путей
 const NAV_GROUPS: Array<{ id: string; label: string; paths: Set<string> }> = [
   { id: 'home', label: '🏠 Главная', paths: new Set(['/dashboard', '/parent-dashboard', '/b2b-schools/plan']) },
-  { id: 'education', label: '🎓 Обучение', paths: new Set(['/trainer-cockpit', '/students', '/groups', '/lessons', '/programs', '/grades', '/characteristics', '/trainer-grades', '/trainers', '/methodists']) },
+  { id: 'education', label: '🎓 Обучение', paths: new Set(['/trainer-cockpit', '/students', '/groups', '/lessons', '/programs', '/grades', '/characteristics', '/parent/programs', '/parent/grades', '/parent/characteristics', '/trainer-grades', '/trainers', '/methodists']) },
   { id: 'ops', label: '📋 Учебные операции', paths: new Set(['/operations/absences', '/operations/program-makeup', '/operations/instructions', '/operations/manual-lessons', '/projects']) },
   { id: 'finance', label: '💰 Финансы', paths: new Set(['/finance/overview', '/abonements', '/finance/payments', '/calculations', '/finance/tax-deduction', '/travel']) },
   { id: 'workspace', label: '✅ Задачи и проекты', paths: new Set(['/tasks', '/calendar', '/owner-workspace/projects', '/owner-workspace/links', '/disk', '/passwords', '/transcription', '/notes', '/agile', '/smart-tables']) },
@@ -393,9 +393,9 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
     if (role === 'parent')
       return [
         { text: 'Обзор', icon: <Home />, path: '/parent-dashboard' },
-        { text: 'Программы', icon: <Book />, path: '/programs' },
-        { text: 'Оценки', icon: <Grade />, path: '/grades' },
-        { text: 'Характеристики', icon: <Description />, path: '/characteristics' },
+        { text: 'Программы', icon: <Book />, path: '/parent/programs' },
+        { text: 'Оценки', icon: <Grade />, path: '/parent/grades' },
+        { text: 'Характеристики', icon: <Description />, path: '/parent/characteristics' },
         ...(canAccessNotes ? [{ text: 'Заметки', icon: <EditNoteIcon />, path: '/notes' }] : []),
       ];
     if (role === 'sales' && canAccessSalesModule)

@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import Layout from '../components/Layout';
 import {
   Typography,
@@ -29,7 +30,7 @@ import {
   Stack,
 } from '@mui/material';
 import { ExpandMore as ExpandMoreIcon, Edit as EditIcon } from '@mui/icons-material';
-import { gradesApi, studentsApi, programsApi } from '../services/api';
+import { gradesApi, studentsApi, programsApi, parentDashboardApi } from '../services/api';
 import { Grade, Student, Program } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { getEffectiveRole, hasPermission } from '../utils/permissions';
@@ -105,23 +106,26 @@ const GradesPage: React.FC = () => {
   const [editComment, setEditComment] = useState<string>('');
   const [editDate, setEditDate] = useState<string>('');
   const { user } = useAuth();
+  const location = useLocation();
   const effectiveRole = getEffectiveRole(user);
+  const previewParentId = Number(new URLSearchParams(location.search).get('preview_parent_id')) || undefined;
+  const isParentArea = effectiveRole === 'parent' || location.pathname.startsWith('/parent/');
   const isAdminLike = effectiveRole === 'admin' || effectiveRole === 'owner';
   const canManageGrades = hasPermission(user, 'grades.manage');
 
   useEffect(() => {
     loadGrades();
-    if (effectiveRole === 'trainer' || effectiveRole === 'parent' || isAdminLike) {
+    if (effectiveRole === 'trainer' || effectiveRole === 'parent' || isAdminLike || isParentArea) {
       loadStudents();
     }
   }, []);
 
   useEffect(() => {
-    if (effectiveRole === 'parent' && students.length > 0 && !historyStudentId) {
+    if (isParentArea && students.length > 0 && !historyStudentId) {
       handleHistoryStudentChange(students[0].id.toString());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveRole, students]);
+  }, [effectiveRole, isParentArea, students]);
 
   const loadGrades = async (params?: any) => {
     try {
@@ -134,6 +138,13 @@ const GradesPage: React.FC = () => {
 
   const loadStudents = async () => {
     try {
+      if (previewParentId) {
+        const preview = await parentDashboardApi.getPreview(previewParentId);
+        const ids = preview.summary.students.map((item) => item.student_id);
+        const data = ids.length ? await studentsApi.getAll({ ids: ids.join(',') }) : [];
+        setStudents(data.filter((s) => s.status === 'active'));
+        return;
+      }
       // для тренера/родителя backend вернет ограниченный список по правам
       // для админа — всех (по умолчанию)
       const data = await studentsApi.getAll(isAdminLike ? { status: 'active' } : undefined);

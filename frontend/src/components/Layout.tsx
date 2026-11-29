@@ -353,6 +353,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   // Токен остаётся сотрудническим: меняется только навигация, а не права сессии.
   const isParentPreview = location.pathname.startsWith('/parent-dashboard/preview/');
   const isParentArea = isParentPreview || location.pathname.startsWith('/parent/');
+  const parentPreviewId = isParentPreview ? location.pathname.split('/').pop() : null;
   const role = isParentArea ? 'parent' : getEffectiveRole(user);
   const isAdminLike = role === 'admin' || role === 'owner';
   const canAccessGroups = hasPermission(user, 'groups.access');
@@ -623,7 +624,10 @@ items.push({ text: 'Задачи', icon: <Assignment />, path: '/tasks' });
           onClick={(event) => {
             const scrollNode = event.currentTarget.closest('[data-sidebar-scroll]') as HTMLElement | null;
             saveSidebarScroll(scrollNode);
-            navigate(isPwaNavigation ? `${item.path}?pwa=1` : item.path);
+            const parentQuery = isParentPreview && parentPreviewId && item.path.startsWith('/parent/')
+              ? `?preview_parent_id=${encodeURIComponent(parentPreviewId)}`
+              : '';
+            navigate(isPwaNavigation ? `${item.path}?pwa=1` : `${item.path}${parentQuery}`);
             setMobileOpen(false);
           }}
           sx={{

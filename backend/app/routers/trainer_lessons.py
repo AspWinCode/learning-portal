@@ -43,6 +43,7 @@ from app.models import (
     StudentFreeze,
     CustomLesson,
     CustomLessonStudent,
+    TrainerLessonReview,
 )
 from app.schemas.groups import (
     TrainerLessonSlotResponse,
@@ -55,6 +56,7 @@ from app.schemas.groups import (
     RemoveStudentFromLessonPayload,
     SetLessonTrainerPayload,
 )
+from app.schemas.trainer_lesson_reviews import TrainerLessonReviewCreate, TrainerLessonReviewResponse
 from app.schemas.sales import (
     CustomLessonAttendancePayload,
     CustomLessonResponse,
@@ -63,6 +65,82 @@ from app.student_display import get_student_display_name, get_students_display_n
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _ensure_review_access(db: Session, payload: TrainerLessonReviewCreate, current_user: User) -> Group:
+    group = db.query(Group).filter(Group.id == payload.group_id).first()
+    if not group:
+        raise HTTPException(status_code=404, detail="Group not found")
+    override = db.query(LessonTrainerOverride).filter(
+        LessonTrainerOverride.group_id == payload.group_id,
+        LessonTrainerOverride.lesson_date == payload.lesson_date,
+        LessonTrainerOverride.start_time == payload.start_time,
+        LessonTrainerOverride.end_time == payload.end_time,
+        LessonTrainerOverride.trainer_id == current_user.id,
+    ).first()
+    if _lessons_effective_role(current_user) == UserRole.TRAINER and group.trainer_id != current_user.id and not override:
+        raise HTTPException(status_code=403, detail="Not your lesson")
+    student_access = db.query(GroupStudent).filter(
+        GroupStudent.group_id == payload.group_id,
+        GroupStudent.student_id == payload.student_id,
+    ).first()
+    if not student_access:
+        raise HTTPException(status_code=400, detail="Student is not in this group")
+    return group
+
+
+@router.get("/reviews", response_model=TrainerLessonReviewResponse)
+async def get_lesson_review(
+    group_id: int,
+    student_id: int,
+    lesson_date: date,
+    start_time: time,
+    end_time: time,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(auth.get_current_active_user),
+):
+    _ensure_lessons_access(current_user)
+    review = db.query(TrainerLessonReview).filter(
+        TrainerLessonReview.group_id == group_id,
+        TrainerLessonReview.student_id == student_id,
+        TrainerLessonReview.lesson_date == lesson_date,
+        TrainerLessonReview.start_time == start_time,
+        TrainerLessonReview.end_time == end_time,
+    ).first()
+    if not review:
+        raise HTTPException(status_code=404, detail="Lesson review not found")
+    return review
+
+
+@router.post("/reviews", response_model=TrainerLessonReviewResponse)
+async def save_lesson_review(
+    payload: TrainerLessonReviewCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(auth.get_current_active_user),
+):
+    _ensure_lessons_access(current_user)
+    _ensure_review_access(db, payload, current_user)
+    review = db.query(TrainerLessonReview).filter(
+        TrainerLessonReview.group_id == payload.group_id,
+        TrainerLessonReview.student_id == payload.student_id,
+        TrainerLessonReview.lesson_date == payload.lesson_date,
+        TrainerLessonReview.start_time == payload.start_time,
+        TrainerLessonReview.end_time == payload.end_time,
+    ).first()
+    if review:
+        review.topic = payload.topic.strip()
+        review.summary = payload.summary.strip() if payload.summary else None
+        review.grade = payload.grade
+        review.trainer_id = current_user.id
+    else:
+        review = TrainerLessonReview(
+            **payload.model_dump(),
+            trainer_id=current_user.id,
+        )
+        db.add(review)
+    db.commit()
+    db.refresh(review)
+    return review
 
 
 def _lessons_effective_role(current_user: User) -> UserRole:

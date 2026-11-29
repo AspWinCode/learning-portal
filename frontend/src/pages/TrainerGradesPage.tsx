@@ -41,6 +41,9 @@ const TrainerGradesPage: React.FC = () => {
   const [selectedTopicId, setSelectedTopicId] = useState<string>('');
   const [gradeValue, setGradeValue] = useState<string>('5');
   const [comment, setComment] = useState<string>('');
+  const [lessonTopic, setLessonTopic] = useState<string>('');
+  const [lessonSummary, setLessonSummary] = useState<string>('');
+  const [lessonGradeValue, setLessonGradeValue] = useState<string>('5');
   const [pageError, setPageError] = useState<string | null>(null);
   const [pageInfo, setPageInfo] = useState<string | null>(null);
 
@@ -131,6 +134,33 @@ const TrainerGradesPage: React.FC = () => {
     },
   });
 
+  const reviewQuery = useQuery({
+    queryKey: ['trainer-grades', 'review', selectedSlot?.group_id, selectedSlot?.lesson_date, selectedSlot?.start_time, selectedSlot?.end_time, selectedStudentId],
+    enabled: Boolean(selectedSlot && selectedStudentId),
+    queryFn: async () => {
+      if (!selectedSlot || !selectedStudentId) return null;
+      try {
+        return await trainerLessonsApi.getReview({
+          group_id: selectedSlot.group_id,
+          student_id: Number(selectedStudentId),
+          lesson_date: selectedSlot.lesson_date,
+          start_time: selectedSlot.start_time,
+          end_time: selectedSlot.end_time,
+        });
+      } catch (error: any) {
+        if (error?.response?.status === 404) return null;
+        throw error;
+      }
+    },
+  });
+
+  useEffect(() => {
+    const review = reviewQuery.data;
+    setLessonTopic(review?.topic ?? '');
+    setLessonSummary(review?.summary ?? '');
+    setLessonGradeValue(review ? String(review.grade) : '5');
+  }, [reviewQuery.data]);
+
   useEffect(() => {
     const topics = topicQuery.data?.topics ?? [];
     if (!topics.length) {
@@ -165,6 +195,30 @@ const TrainerGradesPage: React.FC = () => {
     },
     onError: (error: unknown) => {
       setPageError(extractApiError(error, 'Не удалось сохранить оценку'));
+    },
+  });
+
+  const saveLessonReviewMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedSlot || !selectedStudentId) return;
+      await trainerLessonsApi.saveReview({
+        group_id: selectedSlot.group_id,
+        student_id: Number(selectedStudentId),
+        lesson_date: selectedSlot.lesson_date,
+        start_time: selectedSlot.start_time,
+        end_time: selectedSlot.end_time,
+        topic: lessonTopic.trim(),
+        summary: lessonSummary.trim() || undefined,
+        grade: Number(lessonGradeValue),
+      });
+    },
+    onSuccess: async () => {
+      setPageError(null);
+      setPageInfo('Итог занятия сохранён.');
+      await queryClient.invalidateQueries({ queryKey: ['trainer-grades', 'review'] });
+    },
+    onError: (error: unknown) => {
+      setPageError(extractApiError(error, 'Не удалось сохранить итог занятия'));
     },
   });
 
@@ -253,6 +307,54 @@ const TrainerGradesPage: React.FC = () => {
                   <Typography sx={{ fontWeight: 700 }}>{selectedStudent.full_name}</Typography>
                   <Typography variant="body2" color="text.secondary">
                     {selectedSlot?.group_name} • {topicQuery.data?.programName || 'Программа не назначена'}
+                  </Typography>
+                </Box>
+
+                <Stack spacing={2}>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                    Итог занятия
+                  </Typography>
+                  <TextField
+                    label="Тема занятия"
+                    value={lessonTopic}
+                    onChange={(event) => setLessonTopic(event.target.value)}
+                    placeholder="Например: циклы и условия в Python"
+                    required
+                    fullWidth
+                  />
+                  <TextField
+                    label="Что делали на уроке (необязательно)"
+                    value={lessonSummary}
+                    onChange={(event) => setLessonSummary(event.target.value)}
+                    placeholder="Коротко опиши практику, задания и результат"
+                    multiline
+                    minRows={3}
+                    fullWidth
+                  />
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'flex-start' }}>
+                    <TextField
+                      label="Оценка за занятие"
+                      type="number"
+                      inputProps={{ min: 0, max: 5, step: 0.5 }}
+                      value={lessonGradeValue}
+                      onChange={(event) => setLessonGradeValue(event.target.value)}
+                      required
+                      sx={{ width: { xs: '100%', sm: 220 } }}
+                    />
+                    <Button
+                      variant="contained"
+                      onClick={() => saveLessonReviewMutation.mutate()}
+                      disabled={!lessonTopic.trim() || !lessonGradeValue || saveLessonReviewMutation.isPending}
+                      sx={{ minHeight: 40 }}
+                    >
+                      {saveLessonReviewMutation.isPending ? 'Сохраняю…' : 'Сохранить итог занятия'}
+                    </Button>
+                  </Stack>
+                </Stack>
+
+                <Box sx={{ borderTop: 1, borderColor: 'divider', pt: 2 }}>
+                  <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                    Дополнительно: оценка по теме программы
                   </Typography>
                 </Box>
 

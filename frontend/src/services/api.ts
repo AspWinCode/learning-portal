@@ -1263,6 +1263,14 @@ export const trainerLessonsApi = {
     const response = await api.get('/api/trainer-lessons/', { params: { lesson_date: lessonDate } });
     return response.data;
   },
+  getReview: async (params: { group_id: number; student_id: number; lesson_date: string; start_time: string; end_time: string }): Promise<import('../types').TrainerLessonReview> => {
+    const response = await api.get('/api/trainer-lessons/reviews', { params });
+    return response.data;
+  },
+  saveReview: async (data: { group_id: number; student_id: number; lesson_date: string; start_time: string; end_time: string; topic: string; summary?: string; grade: number }): Promise<import('../types').TrainerLessonReview> => {
+    const response = await api.post('/api/trainer-lessons/reviews', data);
+    return response.data;
+  },
   saveAttendance: async (data: {
     group_id: number;
     lesson_date: string;

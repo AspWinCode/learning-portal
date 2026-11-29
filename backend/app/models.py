@@ -1852,6 +1852,30 @@ class LessonAttendance(Base):
     trainer = relationship("User", foreign_keys=[trainer_id])
 
 
+class TrainerLessonReview(Base):
+    """Итог занятия, который тренер заполняет вручную по каждому ученику."""
+    __tablename__ = "trainer_lesson_reviews"
+    __table_args__ = (
+        UniqueConstraint(
+            "group_id", "lesson_date", "student_id", "start_time", "end_time",
+            name="uq_trainer_lesson_review_slot_student",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    group_id = Column(Integer, ForeignKey("groups.id"), nullable=False, index=True)
+    student_id = Column(Integer, ForeignKey("students.id"), nullable=False, index=True)
+    trainer_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    lesson_date = Column(Date, nullable=False, index=True)
+    start_time = Column(Time, nullable=False)
+    end_time = Column(Time, nullable=False)
+    topic = Column(String(255), nullable=False)
+    summary = Column(Text, nullable=True)
+    grade = Column(Float, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class LessonCancellation(Base):
     """Отмена или перенос занятия: слот (группа, дата, время) не показывается на странице Уроки."""
     __tablename__ = "lesson_cancellations"

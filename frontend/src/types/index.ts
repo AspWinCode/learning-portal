@@ -609,6 +609,19 @@ export interface TrainerLessonSlot {
   moved_to_end_time?: string | null;
 }
 
+export interface TrainerLessonReview {
+  id: number;
+  group_id: number;
+  student_id: number;
+  trainer_id: number;
+  lesson_date: string;
+  start_time: string;
+  end_time: string;
+  topic: string;
+  summary?: string | null;
+  grade: number;
+}
+
 export interface Topic {
   id: number;
   name: string;

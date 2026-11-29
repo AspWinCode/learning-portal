@@ -149,7 +149,7 @@ const TrainerCockpitPage: React.FC = () => {
           </Stack>
         )}
 
-        <Grid container spacing={2}>
+        <Grid container spacing={2} alignItems="flex-start">
           <Grid item xs={12} lg={8}>
             <Card>
               <CardContent>
@@ -213,7 +213,7 @@ const TrainerCockpitPage: React.FC = () => {
           </Grid>
 
           <Grid item xs={12} lg={4}>
-            <Card sx={{ height: '100%' }}>
+            <Card>
               <CardContent>
                 <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
                   <Typography variant="h6">Фокус тренера</Typography>
@@ -229,7 +229,7 @@ const TrainerCockpitPage: React.FC = () => {
           </Grid>
 
           <Grid item xs={12} lg={5}>
-            <Card sx={{ height: '100%' }}>
+            <Card>
               <CardContent>
                 <Typography variant="h6" sx={{ mb: 2 }}>
                   Работы учеников

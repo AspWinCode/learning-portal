@@ -108,7 +108,9 @@ const GradesPage: React.FC = () => {
   const { user } = useAuth();
   const location = useLocation();
   const effectiveRole = getEffectiveRole(user);
-  const previewParentId = Number(new URLSearchParams(location.search).get('preview_parent_id')) || undefined;
+  const previewParentId = Number(new URLSearchParams(location.search).get('preview_parent_id')) || (effectiveRole !== 'parent' ? (() => {
+    try { return Number(sessionStorage.getItem('parent_preview_id')) || undefined; } catch { return undefined; }
+  })() : undefined);
   const isParentArea = effectiveRole === 'parent' || location.pathname.startsWith('/parent/');
   const isAdminLike = effectiveRole === 'admin' || effectiveRole === 'owner';
   const canManageGrades = hasPermission(user, 'grades.manage');

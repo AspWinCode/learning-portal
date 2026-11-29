@@ -354,6 +354,14 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   const isParentPreview = location.pathname.startsWith('/parent-dashboard/preview/');
   const isParentArea = isParentPreview || location.pathname.startsWith('/parent/');
   const parentPreviewId = isParentPreview ? location.pathname.split('/').pop() : null;
+  const storedParentPreviewId = (() => {
+    try { return sessionStorage.getItem('parent_preview_id'); } catch { return null; }
+  })();
+  const activeParentPreviewId = parentPreviewId || storedParentPreviewId;
+  React.useEffect(() => {
+    if (!parentPreviewId) return;
+    try { sessionStorage.setItem('parent_preview_id', parentPreviewId); } catch { /* ignore */ }
+  }, [parentPreviewId]);
   const role = isParentArea ? 'parent' : getEffectiveRole(user);
   const isAdminLike = role === 'admin' || role === 'owner';
   const canAccessGroups = hasPermission(user, 'groups.access');
@@ -624,8 +632,8 @@ items.push({ text: 'Задачи', icon: <Assignment />, path: '/tasks' });
           onClick={(event) => {
             const scrollNode = event.currentTarget.closest('[data-sidebar-scroll]') as HTMLElement | null;
             saveSidebarScroll(scrollNode);
-            const parentQuery = isParentPreview && parentPreviewId && item.path.startsWith('/parent/')
-              ? `?preview_parent_id=${encodeURIComponent(parentPreviewId)}`
+            const parentQuery = isParentArea && activeParentPreviewId && item.path.startsWith('/parent/')
+              ? `?preview_parent_id=${encodeURIComponent(activeParentPreviewId)}`
               : '';
             navigate(isPwaNavigation ? `${item.path}?pwa=1` : `${item.path}${parentQuery}`);
             setMobileOpen(false);

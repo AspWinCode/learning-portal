@@ -24,7 +24,10 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const requestUrl = String(error.config?.url || '');
+    const isLoginRequest = requestUrl.includes('/auth/login') || requestUrl.includes('/auth/trainer-login');
+    const isTrainerLoginPage = window.location.pathname.startsWith('/trainer-login');
+    if (error.response?.status === 401 && !isLoginRequest && !isTrainerLoginPage) {
       localStorage.removeItem('token');
       window.location.href = '/login';
     }

@@ -347,9 +347,18 @@ const TrainerGradesPage: React.FC = () => {
                       disabled={!lessonTopic.trim() || !lessonGradeValue || saveLessonReviewMutation.isPending}
                       sx={{ minHeight: 40 }}
                     >
-                      {saveLessonReviewMutation.isPending ? 'Сохраняю…' : 'Сохранить итог занятия'}
+                      {saveLessonReviewMutation.isPending
+                        ? 'Сохраняю…'
+                        : reviewQuery.data
+                          ? 'Сохранено ✓'
+                          : 'Сохранить итог занятия'}
                     </Button>
                   </Stack>
+                  {reviewQuery.data ? (
+                    <Alert severity="success">
+                      Оценка за занятие сохранена: {reviewQuery.data.grade}/5
+                    </Alert>
+                  ) : null}
                 </Stack>
 
                 <Box sx={{ borderTop: 1, borderColor: 'divider', pt: 2 }}>

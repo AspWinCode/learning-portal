@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app import auth
 from app.database import get_db
-from app.models import User
+from app.models import User, UserRole
 from app.rate_limit import limiter
 from app.routers.action_log import log_action
 from app.schemas.auth import (
@@ -57,6 +57,39 @@ async def login(
     )
     log_action(
         db, user.id, "login", "user", user.id,
+        details={
+            "ip": request.client.host if request.client else None,
+            "user_agent": request.headers.get("user-agent"),
+        },
+    )
+    return {"access_token": access_token, "token_type": "bearer"}
+
+
+@router.post("/trainer-login", response_model=Token)
+@limiter.limit("5/minute")
+async def trainer_login(
+    request: Request,
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    db: Session = Depends(get_db),
+):
+    """Separate entry point for the trainer cabinet.
+
+    Keep this check on the server so the dedicated trainer login cannot be used
+    to obtain a trainer session with credentials belonging to another role.
+    """
+    user = auth.authenticate_user(db, form_data.username, form_data.password)
+    if not user or auth.resolve_effective_role(user) != UserRole.TRAINER:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Этот вход доступен только тренерам",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    access_token = auth.create_access_token(
+        data={"sub": user.email, "role": auth.resolve_effective_role(user).value},
+        expires_delta=timedelta(minutes=auth.ACCESS_TOKEN_EXPIRE_MINUTES),
+    )
+    log_action(
+        db, user.id, "trainer_login", "user", user.id,
         details={
             "ip": request.client.host if request.client else None,
             "user_agent": request.headers.get("user-agent"),

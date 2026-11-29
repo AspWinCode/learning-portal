@@ -6,6 +6,7 @@ interface AuthContextType {
   user: User | null;
   token: string | null;
   login: (email: string, password: string) => Promise<void>;
+  loginAsTrainer: (email: string, password: string) => Promise<void>;
   loginAsGuest: () => Promise<void>;
   logout: () => void;
   isAuthenticated: boolean;
@@ -90,6 +91,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await loadUser();
   };
 
+  const loginAsTrainer = async (email: string, password: string) => {
+    const response = await authApi.trainerLogin(email, password);
+    setToken(response.access_token);
+    localStorage.setItem('token', response.access_token);
+    await loadUser();
+  };
+
   const loginAsGuest = async () => {
     const response = await authApi.guestLogin();
     setToken(response.access_token);
@@ -109,6 +117,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         token,
         login,
+        loginAsTrainer,
         loginAsGuest,
         logout,
         isAuthenticated: !!token && !!user,

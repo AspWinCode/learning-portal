@@ -14,6 +14,7 @@ import { useAuth } from './contexts/AuthContext';
 import { getEffectiveRole } from './utils/permissions';
 
 const LoginPage = React.lazy(() => import('./pages/LoginPage'));
+const TrainerLoginPage = React.lazy(() => import('./pages/TrainerLoginPage'));
 const SetPasswordPage = React.lazy(() => import('./pages/SetPasswordPage'));
 const StudentPortalLoginPage = React.lazy(() => import('./pages/StudentPortalLoginPage'));
 const StudentPortalCabinetPage = React.lazy(() => import('./pages/StudentPortalCabinetPage'));
@@ -197,6 +198,7 @@ function App() {
               <Suspense fallback={<RouteFallback />}>
                 <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/trainer-login" element={<TrainerLoginPage />} />
             <Route path="/set-password" element={<SetPasswordPage />} />
             <Route path="/student-portal/login" element={<StudentPortalLoginPage />} />
             <Route path="/student-portal" element={<StudentPortalCabinetPage />} />

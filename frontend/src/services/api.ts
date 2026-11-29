@@ -230,6 +230,16 @@ export const authApi = {
     });
     return response.data;
   },
+  trainerLogin: async (email: string, password: string) => {
+    const body = new URLSearchParams();
+    body.append('username', email);
+    body.append('password', password);
+    const response = await api.post('/api/auth/trainer-login', body.toString(), {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      timeout: 60000,
+    });
+    return response.data;
+  },
   guestLogin: async () => {
     const response = await api.post('/api/auth/guest');
     return response.data as { access_token: string; token_type: string };

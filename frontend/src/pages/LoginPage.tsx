@@ -310,6 +310,16 @@ const LoginPage: React.FC = () => {
               {loading ? 'Входим...' : 'Войти'}
             </Button>
 
+            <Button
+              fullWidth
+              variant="text"
+              onClick={() => navigate('/trainer-login')}
+              disabled={loading}
+              sx={{ mt: 1, color: '#7F23CC', fontWeight: 700 }}
+            >
+              Вход для тренера
+            </Button>
+
             <Divider sx={{ my: 2 }}>
               <Typography variant="caption" color="text.secondary">или</Typography>
             </Divider>

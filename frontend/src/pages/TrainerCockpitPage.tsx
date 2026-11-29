@@ -136,6 +136,12 @@ const TrainerCockpitPage: React.FC = () => {
   const todayLessons = todayLessonsQuery.data ?? [];
   const upcomingLessons = upcomingLessonsQuery.data ?? [];
   const summary = summaryQuery.data;
+  const totalStudentsToday = todayLessons.reduce((total, slot) => total + slot.students.length, 0);
+  const markedStudentsToday = todayLessons.reduce(
+    (total, slot) => total + slot.students.filter((student) => student.attended !== null && student.attended !== undefined).length,
+    0,
+  );
+  const nextLesson = upcomingLessons[0];
 
   return (
     <Layout>
@@ -146,6 +152,25 @@ const TrainerCockpitPage: React.FC = () => {
             {pageInfo ? <Alert severity="success" onClose={() => setPageInfo(null)}>{pageInfo}</Alert> : null}
           </Stack>
         )}
+
+        <Grid container spacing={1.5}>
+          {[
+            { label: 'Занятий сегодня', value: todayLessons.length, hint: todayLessons.length ? 'по расписанию' : 'свободный день' },
+            { label: 'Учеников сегодня', value: totalStudentsToday, hint: markedStudentsToday ? `отмечено ${markedStudentsToday}` : 'посещаемость не отмечена' },
+            { label: 'Нужно оценить', value: summary?.todo_grade_items.length ?? 0, hint: 'по последним занятиям' },
+            { label: 'На проверке', value: pendingCount, hint: nextLesson ? `далее ${nextLesson.start_time.slice(0, 5)}` : 'новых работ нет' },
+          ].map((metric) => (
+            <Grid item xs={6} md={3} key={metric.label}>
+              <Card sx={{ height: '100%' }}>
+                <CardContent sx={{ '&:last-child': { pb: 2 } }}>
+                  <Typography variant="body2" color="text.secondary">{metric.label}</Typography>
+                  <Typography variant="h4" sx={{ mt: 0.5, fontWeight: 800 }}>{metric.value}</Typography>
+                  <Typography variant="caption" color="text.secondary">{metric.hint}</Typography>
+                </CardContent>
+              </Card>
+            </Grid>
+          ))}
+        </Grid>
 
         <Grid container spacing={2}>
           <Grid item xs={12} lg={7}>
@@ -181,10 +206,22 @@ const TrainerCockpitPage: React.FC = () => {
                                 <Typography variant="body2" color="text.secondary">
                                   Отмечено: {markedCount} из {slot.students.length}
                                 </Typography>
+                                <Stack direction="row" spacing={0.5} flexWrap="wrap" sx={{ mt: 1 }}>
+                                  {slot.students.slice(0, 4).map((student) => (
+                                    <Chip
+                                      key={student.id}
+                                      size="small"
+                                      label={student.full_name}
+                                      color={student.attended === true ? 'success' : student.attended === false ? 'error' : 'default'}
+                                      variant="outlined"
+                                    />
+                                  ))}
+                                  {slot.students.length > 4 ? <Chip size="small" label={`+${slot.students.length - 4}`} /> : null}
+                                </Stack>
                               </Box>
                               <Stack direction="row" spacing={1} flexWrap="wrap" justifyContent="flex-end">
                                 <Button variant="outlined" onClick={() => openAttendanceDialog(slot)}>
-                                  Посещаемость
+                                  Отметить
                                 </Button>
                                 <Button variant="contained" onClick={() => openTrainerGrades(slot)}>
                                   Оценки

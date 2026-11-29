@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import Layout from '../components/Layout';
 import {
   Typography,
@@ -72,7 +73,10 @@ const CharacteristicsPage: React.FC = () => {
   const [formData, setFormData] = useState<Record<string, any>>({});
 
   const { user } = useAuth();
+  const location = useLocation();
   const effectiveRole = getEffectiveRole(user);
+  const previewParentId = Number(new URLSearchParams(location.search).get('preview_parent_id')) || undefined;
+  const isParentArea = effectiveRole === 'parent' || location.pathname.startsWith('/parent/');
   const isAdminLike = effectiveRole === 'admin' || effectiveRole === 'owner';
   const canManageCharacteristics = hasPermission(user, 'characteristics.manage');
 
@@ -153,7 +157,7 @@ const CharacteristicsPage: React.FC = () => {
 
   const loadCharacteristics = async () => {
     try {
-      const data = await characteristicsApi.getAll();
+      const data = await characteristicsApi.getAll(previewParentId ? { parent_user_id: previewParentId } : undefined);
       setCharacteristics(data);
     } catch (err) {
       console.error('Ошибка загрузки характеристик', err);
@@ -495,7 +499,7 @@ const CharacteristicsPage: React.FC = () => {
       <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2, alignItems: 'center' }}>
         <Typography variant="h4">Характеристики</Typography>
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-          {isAdminLike && (
+          {isAdminLike && !isParentArea && (
             <Button
               variant="contained"
               onClick={() => {
@@ -508,7 +512,7 @@ const CharacteristicsPage: React.FC = () => {
               Создать форму
             </Button>
           )}
-          {effectiveRole === 'trainer' && canManageCharacteristics && (
+          {effectiveRole === 'trainer' && !isParentArea && canManageCharacteristics && (
             <Button
               variant="contained"
               onClick={() => {
@@ -603,7 +607,7 @@ const CharacteristicsPage: React.FC = () => {
                     Просмотр
                   </Button>
 
-                  {effectiveRole === 'trainer' && canManageCharacteristics && (char.status === 'draft' || char.status === 'rejected') && (
+                  {effectiveRole === 'trainer' && !isParentArea && canManageCharacteristics && (char.status === 'draft' || char.status === 'rejected') && (
                     <Button
                       size="small"
                       variant="outlined"
@@ -627,7 +631,7 @@ const CharacteristicsPage: React.FC = () => {
                     </Button>
                   )}
 
-                  {effectiveRole === 'trainer' && canManageCharacteristics && (char.status === 'draft' || char.status === 'rejected') && (
+                  {effectiveRole === 'trainer' && !isParentArea && canManageCharacteristics && (char.status === 'draft' || char.status === 'rejected') && (
                     <Button
                       size="small"
                       variant="contained"

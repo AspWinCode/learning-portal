@@ -272,6 +272,7 @@ async def reject_characteristic(
 @router.get("/", response_model=List[CharacteristicResponse])
 async def read_characteristics(
     student_id: int = None,
+    parent_user_id: int = Query(None),
     status_filter: CharacteristicStatus = None,
     skip: int = 0,
     limit: int = 100,
@@ -292,6 +293,17 @@ async def read_characteristics(
         query = query.filter(
             Characteristic.student_id.in_(student_ids),
             Characteristic.status == CharacteristicStatus.APPROVED
+        )
+    elif parent_user_id:
+        if not auth.has_permission(current_user, "users.access"):
+            raise HTTPException(status_code=403, detail="Not enough permissions")
+        student_ids = db.query(Student.id).filter(
+            Student.parent_id == parent_user_id,
+            Student.status == StudentStatus.ACTIVE,
+        ).subquery()
+        query = query.filter(
+            Characteristic.student_id.in_(student_ids),
+            Characteristic.status == CharacteristicStatus.APPROVED,
         )
     
     # Тренер видит только свои характеристики

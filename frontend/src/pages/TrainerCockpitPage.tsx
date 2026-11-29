@@ -140,15 +140,6 @@ const TrainerCockpitPage: React.FC = () => {
   return (
     <Layout>
       <Stack spacing={3}>
-        <Box>
-          <Typography variant="h4" gutterBottom>
-            Кокпит тренера
-          </Typography>
-          <Typography variant="body1" color="text.secondary">
-            Сегодня, быстрые действия, ученики и ближайшее расписание без перегруженного ERP-интерфейса.
-          </Typography>
-        </Box>
-
         {(pageError || pageInfo) && (
           <Stack spacing={1}>
             {pageError ? <Alert severity="error" onClose={() => setPageError(null)}>{pageError}</Alert> : null}

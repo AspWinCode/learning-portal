@@ -555,6 +555,17 @@ export const studentsApi = {
     const response = await api.delete(`/api/students/${id}`, { params: { hard: true } });
     return response.data;
   },
+  merge: async (primaryStudentId: number, duplicateStudentId: number): Promise<{
+    primary_student_id: number;
+    archived_duplicate_student_id: number;
+    transferred_rows: number;
+  }> => {
+    const response = await api.post('/api/students/merge', {
+      primary_student_id: primaryStudentId,
+      duplicate_student_id: duplicateStudentId,
+    });
+    return response.data;
+  },
   removeProgram: async (studentId: number, programId: number): Promise<void> => {
     await api.delete(`/api/students/${studentId}/programs/${programId}`);
   },

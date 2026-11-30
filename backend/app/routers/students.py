@@ -1,10 +1,11 @@
 from datetime import date, datetime, timedelta
 from typing import List, Optional
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session, selectinload, joinedload
-from sqlalchemy import case, func, or_
+from sqlalchemy import case, func, or_, update as sqlalchemy_update
 from sqlalchemy.exc import IntegrityError
-from app.database import get_db
+from app.database import Base, get_db
 from app import auth
 from app.schemas.programs import ProgramSummaryResponse
 from app.schemas.students import (
@@ -41,6 +42,55 @@ from app.services.student_group_membership import close_active_group_memberships
 from app.utils.datetime import utcnow
 
 router = APIRouter()
+
+
+class StudentMergeRequest(BaseModel):
+    primary_student_id: int = Field(gt=0)
+    duplicate_student_id: int = Field(gt=0)
+
+
+class StudentMergeResponse(BaseModel):
+    primary_student_id: int
+    archived_duplicate_student_id: int
+    transferred_rows: int
+
+
+def _merge_student_rows(db: Session, primary_id: int, duplicate_id: int) -> int:
+    """Move references from a duplicate student to the kept student.
+
+    Rows with a composite/unique conflict are retained on the archived duplicate;
+    this keeps the operation lossless and makes the merge reversible by an admin.
+    """
+    transferred = 0
+    for table in Base.metadata.tables.values():
+        if table.name == "students":
+            continue
+        student_columns = [
+            column for column in table.columns
+            if any(fk.target_fullname == "students.id" for fk in column.foreign_keys)
+        ]
+        if len(student_columns) != 1:
+            continue
+        column = student_columns[0]
+        rows = db.execute(
+            table.select().where(column == duplicate_id)
+        ).mappings().all()
+        if not rows:
+            continue
+        for row in rows:
+            values = dict(row)
+            values[column.name] = primary_id
+            try:
+                with db.begin_nested():
+                    predicate = [pk == row[pk.name] for pk in table.primary_key.columns]
+                    db.execute(sqlalchemy_update(table).where(*predicate).values(**values))
+                transferred += 1
+            except IntegrityError:
+                # The target already has an equivalent unique row. Keep the
+                # duplicate row attached to the archived record rather than
+                # silently deleting user data.
+                continue
+    return transferred
 
 
 def _validate_student_discount(discount_type: DiscountType, discount_value: float) -> None:
@@ -1268,6 +1318,71 @@ async def update_student(
     
     log_action(db, current_user.id, "update", "student", student_id, update_data)
     return db_student
+
+
+@router.post("/merge", response_model=StudentMergeResponse)
+async def merge_students(
+    payload: StudentMergeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(auth.get_current_active_user),
+):
+    """Merge a duplicate student into the selected primary card.
+
+    Restricted to owner/admin because the duplicate is archived and all
+    student-related history is reassigned in one transaction.
+    """
+    if auth.resolve_effective_role(current_user) not in (UserRole.OWNER, UserRole.ADMIN):
+        raise HTTPException(status_code=403, detail="Объединение учеников доступно только владельцу или администратору")
+    if payload.primary_student_id == payload.duplicate_student_id:
+        raise HTTPException(status_code=400, detail="Нельзя объединить карточку саму с собой")
+
+    primary = (
+        db.query(Student)
+        .filter(Student.id == payload.primary_student_id)
+        .with_for_update()
+        .first()
+    )
+    duplicate = (
+        db.query(Student)
+        .filter(Student.id == payload.duplicate_student_id)
+        .with_for_update()
+        .first()
+    )
+    if primary is None or duplicate is None:
+        raise HTTPException(status_code=404, detail="Одна из карточек ученика не найдена")
+    if primary.status != StudentStatus.ACTIVE:
+        raise HTTPException(status_code=400, detail="Основная карточка должна быть активной")
+    if duplicate.status != StudentStatus.ACTIVE:
+        raise HTTPException(status_code=400, detail="Карточка-дубль уже архивирована")
+
+    # Keep the primary card as the source of identity, but do not lose profile
+    # fields that were filled only on the duplicate.
+    profile_fields = (
+        "birth_date", "phone", "email", "gender", "city", "school", "grade",
+        "parent_phone_2", "comment", "source", "training_start_date",
+    )
+    for field in profile_fields:
+        if getattr(primary, field, None) in (None, "") and getattr(duplicate, field, None) not in (None, ""):
+            setattr(primary, field, getattr(duplicate, field))
+
+    transferred_rows = _merge_student_rows(db, primary.id, duplicate.id)
+    db.query(Lead).filter(Lead.converted_to_student_id == duplicate.id).update(
+        {"converted_to_student_id": primary.id}, synchronize_session=False
+    )
+    duplicate.status = StudentStatus.ARCHIVED
+    duplicate.archived_at = utcnow()
+    close_active_group_memberships(db, duplicate.id)
+    db.commit()
+
+    log_action(db, current_user.id, "merge", "student", primary.id, {
+        "duplicate_student_id": duplicate.id,
+        "transferred_rows": transferred_rows,
+    })
+    return StudentMergeResponse(
+        primary_student_id=primary.id,
+        archived_duplicate_student_id=duplicate.id,
+        transferred_rows=transferred_rows,
+    )
 
 
 def _hard_delete_student_cascade(db: Session, student_id: int) -> None:

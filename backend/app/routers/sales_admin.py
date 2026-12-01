@@ -787,7 +787,13 @@ async def list_sales_schools(
     if active_only:
         query = query.filter(SalesSchool.is_active.is_(True))
     if city and city.strip():
-        query = query.filter(cast(SalesSchool.city, Text).ilike(city.strip()))
+        city_filter = city.strip()
+        if city_filter == "__empty__":
+            query = query.filter(
+                (SalesSchool.city.is_(None)) | (cast(SalesSchool.city, Text).ilike(""))
+            )
+        else:
+            query = query.filter(cast(SalesSchool.city, Text).ilike(city_filter))
     if search and search.strip():
         term = f"%{search.strip()}%"
         query = query.filter(

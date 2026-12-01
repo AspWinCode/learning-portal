@@ -1564,6 +1564,7 @@ const SalesSettingsPage: React.FC = () => {
                 }}
               >
                 <MenuItem value="">Все города</MenuItem>
+                <MenuItem value="__empty__">Без города</MenuItem>
                 {cities.filter((city) => city.is_active).map((city) => (
                   <MenuItem key={city.id} value={city.name}>{city.name}</MenuItem>
                 ))}

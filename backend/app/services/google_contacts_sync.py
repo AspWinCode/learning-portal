@@ -295,13 +295,11 @@ def _upsert_contact(db: Session, person: dict, stats: SyncStats) -> None:
         .filter(OwnerWorkspaceContact.google_resource_name == resource_name)
         .first()
     )
-    # Older contacts could have been created in the LMS before Google sync was
-    # connected and therefore have no google_resource_name.  Reuse such a
+    # Older contacts can have a missing or stale google_resource_name. Reuse a
     # contact when its phone/email identifies it uniquely; otherwise sync
     # creates a duplicate and the old name remains visible in the list.
     if contact is None and (google_phone or google_email):
         candidates = db.query(OwnerWorkspaceContact).filter(
-            OwnerWorkspaceContact.google_resource_name.is_(None),
             OwnerWorkspaceContact.deleted_in_google.is_(False),
         ).all()
         matches = [

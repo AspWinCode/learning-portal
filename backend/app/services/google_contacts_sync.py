@@ -287,12 +287,31 @@ def _upsert_contact(db: Session, person: dict, stats: SyncStats) -> None:
     phones = person.get("phoneNumbers") or []
     emails = person.get("emailAddresses") or []
     addresses = person.get("addresses") or []
+    google_phone = normalize_ru_phone_display(phones[0]["value"]) if phones and phones[0].get("value") else None
+    google_email = (emails[0].get("value") or "").strip().lower() if emails else ""
 
     contact = (
         db.query(OwnerWorkspaceContact)
         .filter(OwnerWorkspaceContact.google_resource_name == resource_name)
         .first()
     )
+    # Older contacts could have been created in the LMS before Google sync was
+    # connected and therefore have no google_resource_name.  Reuse such a
+    # contact when its phone/email identifies it uniquely; otherwise sync
+    # creates a duplicate and the old name remains visible in the list.
+    if contact is None and (google_phone or google_email):
+        candidates = db.query(OwnerWorkspaceContact).filter(
+            OwnerWorkspaceContact.google_resource_name.is_(None),
+            OwnerWorkspaceContact.deleted_in_google.is_(False),
+        ).all()
+        matches = [
+            candidate for candidate in candidates
+            if (google_phone and normalize_ru_phone_display(candidate.phone or "") == google_phone)
+            or (google_email and (candidate.email or "").strip().lower() == google_email)
+        ]
+        if len(matches) == 1:
+            contact = matches[0]
+            contact.google_resource_name = resource_name
     is_new = contact is None
     if contact is None:
         contact = OwnerWorkspaceContact(

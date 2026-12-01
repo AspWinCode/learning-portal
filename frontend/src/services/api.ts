@@ -2301,8 +2301,8 @@ export const salesApi = {
     const response = await api.put(`/api/sales/cities/${id}`, payload);
     return response.data;
   },
-  listSalesSchools: async (active_only = true, search?: string, limit = 100, offset = 0): Promise<SalesSchool[]> => {
-    const response = await api.get('/api/sales/schools', { params: { active_only, search, limit, offset } });
+  listSalesSchools: async (active_only = true, search?: string, limit = 100, offset = 0, city?: string): Promise<SalesSchool[]> => {
+    const response = await api.get('/api/sales/schools', { params: { active_only, search, city, limit, offset } });
     return response.data;
   },
   listSalesSchoolNames: async (active_only = true): Promise<string[]> => {

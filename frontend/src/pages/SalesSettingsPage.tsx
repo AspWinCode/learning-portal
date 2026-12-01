@@ -210,6 +210,7 @@ const SalesSettingsPage: React.FC = () => {
   const [newCity, setNewCity] = useState('');
   const [schools, setSchools] = useState<SalesSchool[]>([]);
   const [schoolSearch, setSchoolSearch] = useState('');
+  const [schoolCity, setSchoolCity] = useState('');
   const [schoolPage, setSchoolPage] = useState(0);
   const [schoolTotal, setSchoolTotal] = useState(0);
   const SCHOOL_PAGE_SIZE = 100;
@@ -367,9 +368,9 @@ const SalesSettingsPage: React.FC = () => {
     }
   };
 
-  const loadSchools = async (search = schoolSearch, page = schoolPage) => {
+  const loadSchools = async (search = schoolSearch, page = schoolPage, city = schoolCity) => {
     try {
-      const data = await salesApi.listSalesSchools(false, search || undefined, SCHOOL_PAGE_SIZE, page * SCHOOL_PAGE_SIZE);
+      const data = await salesApi.listSalesSchools(false, search || undefined, SCHOOL_PAGE_SIZE, page * SCHOOL_PAGE_SIZE, city || undefined);
       setSchools(data);
       setSchoolTotal(data.length < SCHOOL_PAGE_SIZE && page === 0 ? data.length : (page + 1) * SCHOOL_PAGE_SIZE + (data.length === SCHOOL_PAGE_SIZE ? 1 : 0));
     } catch (err: any) {
@@ -379,7 +380,7 @@ const SalesSettingsPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
-    loadSchools('', 0);
+    loadSchools('', 0, '');
     studentPortalAdminApi.getPortalSettings().then(setPortalSettings).catch(() => {});
   }, []);
 
@@ -1510,7 +1511,7 @@ const SalesSettingsPage: React.FC = () => {
                 website: data.website.trim() || null,
               });
               setSchoolImportResult(null);
-              await loadSchools(schoolSearch, schoolPage);
+              await loadSchools(schoolSearch, schoolPage, schoolCity);
             }}
           />
           <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mb: 1 }}>
@@ -1549,12 +1550,31 @@ const SalesSettingsPage: React.FC = () => {
                 loadSchools(q, 0);
               }}
             />
+            <FormControl size="small" sx={{ minWidth: 180 }}>
+              <InputLabel id="school-city-filter-label">Город</InputLabel>
+              <Select
+                labelId="school-city-filter-label"
+                value={schoolCity}
+                label="Город"
+                onChange={(e) => {
+                  const city = e.target.value;
+                  setSchoolCity(city);
+                  setSchoolPage(0);
+                  loadSchools(schoolSearch, 0, city);
+                }}
+              >
+                <MenuItem value="">Все города</MenuItem>
+                {cities.filter((city) => city.is_active).map((city) => (
+                  <MenuItem key={city.id} value={city.name}>{city.name}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
             <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
               Показано: {schools.length}{schools.length === SCHOOL_PAGE_SIZE ? '+' : ''}
             </Typography>
-            <Button size="small" variant="outlined" disabled={schoolPage === 0} onClick={() => { const p = schoolPage - 1; setSchoolPage(p); loadSchools(schoolSearch, p); }}>←</Button>
+            <Button size="small" variant="outlined" disabled={schoolPage === 0} onClick={() => { const p = schoolPage - 1; setSchoolPage(p); loadSchools(schoolSearch, p, schoolCity); }}>←</Button>
             <Typography variant="body2" sx={{ whiteSpace: 'nowrap' }}>стр. {schoolPage + 1}</Typography>
-            <Button size="small" variant="outlined" disabled={schools.length < SCHOOL_PAGE_SIZE} onClick={() => { const p = schoolPage + 1; setSchoolPage(p); loadSchools(schoolSearch, p); }}>→</Button>
+            <Button size="small" variant="outlined" disabled={schools.length < SCHOOL_PAGE_SIZE} onClick={() => { const p = schoolPage + 1; setSchoolPage(p); loadSchools(schoolSearch, p, schoolCity); }}>→</Button>
           </Box>
           <Box sx={{ overflowX: 'auto' }}>
             <Table size="small" sx={{ minWidth: 900, '& .MuiTableCell-root': { fontSize: '0.75rem', py: 0.5, px: 1 } }}>

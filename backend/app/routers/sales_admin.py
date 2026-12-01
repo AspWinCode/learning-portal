@@ -777,6 +777,7 @@ async def list_sales_school_names(
 async def list_sales_schools(
     active_only: bool = True,
     search: Optional[str] = Query(default=None),
+    city: Optional[str] = Query(default=None),
     limit: int = Query(default=100, le=500),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
@@ -785,6 +786,8 @@ async def list_sales_schools(
     query = db.query(SalesSchool).options(joinedload(SalesSchool.contacts)).order_by(SalesSchool.name.asc())
     if active_only:
         query = query.filter(SalesSchool.is_active.is_(True))
+    if city and city.strip():
+        query = query.filter(cast(SalesSchool.city, Text).ilike(city.strip()))
     if search and search.strip():
         term = f"%{search.strip()}%"
         query = query.filter(
@@ -921,6 +924,12 @@ async def update_sales_school(
         name = _normalize_source_name(data["name"])
         if not name:
             raise HTTPException(status_code=400, detail="School name is required")
+        duplicate = db.query(SalesSchool).filter(
+            SalesSchool.id != item.id,
+            cast(SalesSchool.name, Text).ilike(name),
+        ).first()
+        if duplicate:
+            raise HTTPException(status_code=400, detail="Школа с таким названием уже существует")
         item.name = name
     for field in ("city", "district", "director", "address", "phone", "website"):
         if field in data:

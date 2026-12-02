@@ -318,7 +318,17 @@ const NotesEditor: React.FC<NotesEditorProps> = ({
         return false;
       },
       handlePaste: (_view, event) => {
-        const files = Array.from(event.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'));
+        // Browsers usually expose an image copied with Ctrl+V through
+        // clipboardData.items, while clipboardData.files is commonly empty
+        // for images copied from a browser or messenger. Keep the files
+        // fallback for native file-manager clipboard implementations.
+        const itemFiles = Array.from(event.clipboardData?.items ?? [])
+          .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+          .map((item) => item.getAsFile())
+          .filter((file): file is File => Boolean(file));
+        const files = itemFiles.length > 0
+          ? itemFiles
+          : Array.from(event.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'));
         if (files.length === 0 || !onUploadImage) return false;
         event.preventDefault();
         // Последовательно, не параллельно — иначе несколько картинок из одной

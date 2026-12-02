@@ -77,9 +77,19 @@ export const CODELAB_CHILD_STRUCTURAL_TYPE: Record<CodelabStructuralType, Codela
 };
 
 // Этап Snap!-задания — слева листаются, панель Snap! справа статична (см. CoursePage в Codelab).
+export interface CodelabSnapAsset {
+  id: string;
+  kind: 'sprite' | 'background';
+  filename: string;
+  url: string;
+  content_type: string;
+  size: number;
+}
+
 export interface CodelabSnapStep {
   title: string;
   content: string;
+  assets?: CodelabSnapAsset[];
 }
 
 // Вопрос теста (type=quiz) — один тип, несколько правильных ответов (checkbox).
@@ -372,7 +382,7 @@ export const codelabStudioApi = {
   getUserLoginHistory: (userId: number): Promise<CodelabLoginEvent[]> =>
     api.get(`${B}/users/${userId}/login-history`).then((r) => r.data),
 
-  uploadFile: (file: File): Promise<{ url: string }> => {
+  uploadFile: (file: File): Promise<{ url: string; content_type: string; size: number }> => {
     const form = new FormData();
     form.append('file', file);
     return api.post(`${B}/uploads`, form).then((r) => r.data);

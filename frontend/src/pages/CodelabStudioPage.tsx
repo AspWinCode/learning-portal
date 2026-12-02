@@ -19,7 +19,7 @@ import { getEffectiveRole, hasPermission } from '../utils/permissions';
 import {
   CODELAB_CHILD_STRUCTURAL_TYPE, CODELAB_STRUCTURAL_LABEL, CodelabCourse, CodelabCourseAnalytics,
   CodelabLearningItem, CodelabLoginEvent, CodelabProblemTest, CodelabProjectSubmission, CodelabProjectSubmissionReview,
-  CodelabQuizQuestion, CodelabSnapStep, CodelabStructuralType,
+  CodelabQuizQuestion, CodelabSnapAsset, CodelabSnapStep, CodelabStructuralType,
   CodelabSubmissionReview, CodelabSystemStatus, CodelabUser, CodelabCourseValidation, codelabStudioApi as api,
 } from '../services/codelabApi';
 
@@ -368,6 +368,7 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
   // Snap!-задание: пошаговая инструкция слева (см. CoursePage в Codelab),
   // панель snap.tirskix.space справа — одна на весь элемент, шагами не управляется.
   const [snapSteps, setSnapSteps] = useState<CodelabSnapStep[]>([{ title: '', content: '' }]);
+  const [snapAssetLoading, setSnapAssetLoading] = useState(false);
 
   // Тест: один тип вопроса — несколько правильных ответов (checkbox), список
   // вопросов принадлежит только этому тесту (без банка, без переиспользования).
@@ -440,7 +441,7 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
     setTaskOutputFormat('');
     setTaskTests([{ input: '', expected: '', is_hidden: false }]);
     setTaskAttachments([]);
-    setSnapSteps([{ title: '', content: '' }]);
+    setSnapSteps([{ title: '', content: '', assets: [] }]);
     setQuizQuestions([{ text: '', options: [{ text: '', correct: false }, { text: '', correct: false }] }]);
     setQuizImportOpen(false);
     setQuizImportText('');
@@ -522,10 +523,39 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
   const updateTestRow = (i: number, patch: Partial<CodelabProblemTest>) =>
     setTaskTests((prev) => prev.map((t, idx) => (idx === i ? { ...t, ...patch } : t)));
 
-  const addStepRow = () => setSnapSteps((prev) => [...prev, { title: '', content: '' }]);
+  const addStepRow = () => setSnapSteps((prev) => [...prev, { title: '', content: '', assets: [] }]);
   const removeStepRow = (i: number) => setSnapSteps((prev) => prev.filter((_, idx) => idx !== i));
   const updateStepRow = (i: number, patch: Partial<CodelabSnapStep>) =>
     setSnapSteps((prev) => prev.map((s, idx) => (idx === i ? { ...s, ...patch } : s)));
+
+  const uploadSnapAsset = async (stepIndex: number, kind: CodelabSnapAsset['kind'], event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setSnapAssetLoading(true);
+    try {
+      const uploaded = await api.uploadFile(file);
+      const asset: CodelabSnapAsset = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        kind,
+        filename: file.name,
+        url: uploaded.url,
+        content_type: uploaded.content_type || file.type || 'application/octet-stream',
+        size: uploaded.size || file.size,
+      };
+      const current = snapSteps[stepIndex];
+      updateStepRow(stepIndex, { assets: [...(current.assets || []), asset] });
+    } catch (e: any) {
+      onToast({ msg: errMsg(e), err: true });
+    } finally {
+      setSnapAssetLoading(false);
+    }
+  };
+
+  const removeSnapAsset = (stepIndex: number, assetId: string) => {
+    const current = snapSteps[stepIndex];
+    updateStepRow(stepIndex, { assets: (current.assets || []).filter((asset) => asset.id !== assetId) });
+  };
 
   const addQuestionRow = () =>
     setQuizQuestions((prev) => [...prev, { text: '', options: [{ text: '', correct: false }, { text: '', correct: false }] }]);
@@ -1245,6 +1275,32 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
                   placeholder="Текст этапа — форматирование, изображения (Ctrl+V), видео, ссылки…"
                   onUploadImage={async (file) => (await api.uploadFile(file)).url}
                 />
+                <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
+                  <Button component="label" size="small" variant="outlined" disabled={snapAssetLoading} startIcon={<AttachFileIcon />}>
+                    Добавить спрайт
+                    <input hidden type="file" accept=".png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp"
+                      onChange={(e) => uploadSnapAsset(i, 'sprite', e)} />
+                  </Button>
+                  <Button component="label" size="small" variant="outlined" disabled={snapAssetLoading}>
+                    Добавить фон
+                    <input hidden type="file" accept=".png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp"
+                      onChange={(e) => uploadSnapAsset(i, 'background', e)} />
+                  </Button>
+                </Stack>
+                {!!s.assets?.length && (
+                  <Stack spacing={0.5} sx={{ mt: 1 }}>
+                    {s.assets.map((asset) => (
+                      <Stack key={asset.id} direction="row" spacing={1} alignItems="center">
+                        <Typography variant="body2" sx={{ flex: 1 }}>
+                          {asset.kind === 'sprite' ? 'Спрайт' : 'Фон'}: {asset.filename}
+                        </Typography>
+                        <IconButton size="small" onClick={() => removeSnapAsset(i, asset.id)} aria-label="Удалить материал">
+                          <DeleteIcon fontSize="small" />
+                        </IconButton>
+                      </Stack>
+                    ))}
+                  </Stack>
+                )}
               </Paper>
             ))}
           </Stack>

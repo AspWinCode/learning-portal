@@ -294,6 +294,18 @@ export interface CodelabCourseAnalytics {
   generated_at: string;
   overview: CodelabCourseOverview;
   tasks: CodelabTaskDifficulty[];
+  stuck_students: CodelabStuckStudent[];
+}
+
+export interface CodelabStuckStudent {
+  user_id: number;
+  student_full_name: string;
+  checklist_steps_total: number;
+  checklist_steps_done: number;
+  failed_attempts: number;
+  overdue: boolean;
+  last_activity_at: string | null;
+  reason: string;
 }
 
 export interface CodelabUser {

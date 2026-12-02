@@ -1954,6 +1954,29 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
               )}
             </TableBody>
           </Table>
+
+          <Typography variant="subtitle2" sx={{ mt: 3, mb: 1 }}>Ученики, которым нужна помощь</Typography>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Ученик</TableCell>
+                <TableCell>Сигнал</TableCell>
+                <TableCell>Последняя активность</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {data.stuck_students.map((student) => (
+                <TableRow key={student.user_id}>
+                  <TableCell>{student.student_full_name}</TableCell>
+                  <TableCell>{student.reason}</TableCell>
+                  <TableCell>{student.last_activity_at ? new Date(student.last_activity_at).toLocaleString('ru-RU') : 'нет данных'}</TableCell>
+                </TableRow>
+              ))}
+              {data.stuck_students.length === 0 && (
+                <TableRow><TableCell colSpan={3}><Typography variant="caption" color="text.secondary">Явных сигналов риска нет</Typography></TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
         </>
       )}
     </Box>

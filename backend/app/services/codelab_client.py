@@ -59,7 +59,7 @@ def _sign(external_ref: str) -> str:
 async def _request(
     method: str, path: str, user, *, json: Any = None,
     extra_params: Optional[Dict[str, str]] = None,
-    files: Optional[Dict[str, Any]] = None,
+    files: Optional[Any] = None,
 ) -> Any:
     params = _staff_params(user)
     signature = _sign(params["staff_external_ref"])
@@ -244,6 +244,21 @@ async def upload_file(user, filename: str, content_type: str, data: bytes) -> di
     return await _request(
         "POST", "/api/lms-admin/uploads", user,
         files={"file": (filename, data, content_type or "application/octet-stream")},
+    )
+
+
+async def preview_import_package(user, course_id: int, package_filename: str, package_data: bytes, assets: List[tuple[str, bytes, str]]) -> dict:
+    files = [("package", (package_filename, package_data, "application/json"))]
+    files.extend(("assets", (filename, data, content_type or "application/octet-stream")) for filename, data, content_type in assets)
+    return await _request("POST", f"/api/lms-admin/courses/{course_id}/import-package/preview", user, files=files)
+
+
+async def import_package(user, course_id: int, package_filename: str, package_data: bytes, assets: List[tuple[str, bytes, str]], publish: bool = False) -> dict:
+    files = [("package", (package_filename, package_data, "application/json"))]
+    files.extend(("assets", (filename, data, content_type or "application/octet-stream")) for filename, data, content_type in assets)
+    return await _request(
+        "POST", f"/api/lms-admin/courses/{course_id}/import-package", user,
+        files=files, extra_params={"publish": str(publish).lower()},
     )
 
 

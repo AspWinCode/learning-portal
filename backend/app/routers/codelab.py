@@ -407,6 +407,49 @@ async def admin_create_item(course_id: int, payload: dict, publish: bool = Query
         _raise(e)
 
 
+async def _package_uploads(package: UploadFile, assets: List[UploadFile]):
+    package_data = await package.read()
+    asset_data = []
+    for asset in assets:
+        asset_data.append((asset.filename or "asset.png", await asset.read(), asset.content_type or "application/octet-stream"))
+    return package.filename or "package.json", package_data, asset_data
+
+
+@router.post("/admin/courses/{course_id}/import-package/preview")
+async def admin_preview_import_package(
+    course_id: int,
+    package: UploadFile = FastAPIFile(...),
+    assets: List[UploadFile] = FastAPIFile(default=[]),
+    current_user: User = Depends(_manage),
+):
+    try:
+        package_filename, package_data, asset_data = await _package_uploads(package, assets)
+        return await cl.preview_import_package(current_user, course_id, package_filename, package_data, asset_data)
+    except CodelabError as e:
+        _raise(e)
+
+
+@router.post("/admin/courses/{course_id}/import-package")
+async def admin_import_package(
+    course_id: int,
+    package: UploadFile = FastAPIFile(...),
+    assets: List[UploadFile] = FastAPIFile(default=[]),
+    publish: bool = Query(False),
+    current_user: User = Depends(_manage),
+    db: Session = Depends(get_db),
+):
+    try:
+        package_filename, package_data, asset_data = await _package_uploads(package, assets)
+        result = await cl.import_package(current_user, course_id, package_filename, package_data, asset_data, publish=publish)
+    except CodelabError as e:
+        _raise(e)
+        return
+    log_action(db, current_user.id, "import", "codelab_package", course_id, {
+        "package": package_filename, "assets": len(asset_data), "published": publish,
+    })
+    return result
+
+
 @router.get("/admin/items/{item_id}")
 async def admin_get_item(item_id: int, current_user: User = Depends(_manage)):
     """Полное содержимое одного элемента — get_course_tree теперь lean на

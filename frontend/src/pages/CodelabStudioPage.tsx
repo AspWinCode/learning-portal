@@ -9,6 +9,7 @@ import {
   Delete as DeleteIcon, DragIndicator as DragIndicatorIcon, ExpandLess as ExpandLessIcon,
   ExpandMore as ExpandMoreIcon, MoreVert as MoreVertIcon,
   Publish as PublishIcon, UnpublishedOutlined as UnpublishIcon, AttachFile as AttachFileIcon,
+  CloudUpload as CloudUploadIcon,
 } from '@mui/icons-material';
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -21,7 +22,8 @@ import {
   CODELAB_CHILD_STRUCTURAL_TYPE, CODELAB_STRUCTURAL_LABEL, CodelabCourse, CodelabCourseAnalytics,
   CodelabLearningItem, CodelabLoginEvent, CodelabProblemTest, CodelabProjectSubmission, CodelabProjectSubmissionReview,
   CodelabQuizQuestion, CodelabSnapAsset, CodelabSnapStep, CodelabStructuralType,
-  CodelabSubmissionReview, CodelabSystemStatus, CodelabUser, CodelabCourseValidation, codelabStudioApi as api,
+  CodelabSubmissionReview, CodelabSystemStatus, CodelabUser, CodelabCourseValidation,
+  CodelabPackageImportPreview, codelabStudioApi as api,
 } from '../services/codelabApi';
 
 const CONTENT_TYPE_LABEL: Record<string, string> = {
@@ -327,6 +329,11 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
   const [loading, setLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
+  const [packageImportOpen, setPackageImportOpen] = useState(false);
+  const [packageFile, setPackageFile] = useState<File | null>(null);
+  const [packageAssets, setPackageAssets] = useState<File[]>([]);
+  const [packagePreview, setPackagePreview] = useState<CodelabPackageImportPreview | null>(null);
+  const [packageImportLoading, setPackageImportLoading] = useState(false);
   const [nodeDialog, setNodeDialog] = useState<NodeDialogState | null>(null);
   const [nodeTitle, setNodeTitle] = useState('');
   const [nodeContent, setNodeContent] = useState('');
@@ -403,6 +410,40 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
   };
 
   const refresh = () => { if (selected) selectCourse(selected); };
+
+  const closePackageImport = () => {
+    setPackageImportOpen(false);
+    setPackageFile(null);
+    setPackageAssets([]);
+    setPackagePreview(null);
+  };
+
+  const previewPackage = async () => {
+    if (!selected || !packageFile) return;
+    setPackageImportLoading(true);
+    try {
+      setPackagePreview(await api.previewImportPackage(selected.id, packageFile, packageAssets));
+    } catch (e: any) {
+      onToast({ msg: errMsg(e), err: true });
+    } finally {
+      setPackageImportLoading(false);
+    }
+  };
+
+  const importPackage = async () => {
+    if (!selected || !packageFile || !packagePreview?.valid) return;
+    setPackageImportLoading(true);
+    try {
+      const result = await api.importPackage(selected.id, packageFile, packageAssets, false);
+      onToast({ msg: `Импортировано элементов: ${result.created_items}, ассетов: ${result.uploaded_assets}` });
+      closePackageImport();
+      await selectCourse(selected);
+    } catch (e: any) {
+      onToast({ msg: errMsg(e), err: true });
+    } finally {
+      setPackageImportLoading(false);
+    }
+  };
 
   const restoreDraft = async () => {
     if (!selected) return;
@@ -962,6 +1003,9 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
             <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
               <Typography variant="h6">{selected.title}</Typography>
               <Stack direction="row" spacing={1}>
+                <Button size="small" variant="outlined" startIcon={<CloudUploadIcon />} onClick={() => setPackageImportOpen(true)}>
+                  Импорт пакета
+                </Button>
                 <Button size="small" variant="outlined" onClick={() => openCreate(null, 'module')}>+ Модуль</Button>
                 <Button size="small" variant="outlined" onClick={() => openCreate(null, 'theory')}>+ Материал</Button>
                 <Button size="small" variant="outlined" onClick={() => openCreate(null, 'task')}>+ Задача</Button>
@@ -1026,6 +1070,53 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
         <DialogActions>
           <Button onClick={() => setCreateOpen(false)}>Отмена</Button>
           <Button variant="contained" disabled={!newTitle.trim()} onClick={createCourse}>Создать</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={packageImportOpen} onClose={packageImportLoading ? undefined : closePackageImport} fullWidth maxWidth="md">
+        <DialogTitle>Импорт модуля из JSON</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            Выберите JSON-пакет и все ассеты из asset_manifest. Сначала выполняется preview, затем пакет создаётся в черновике выбранного курса.
+          </Typography>
+          <Stack spacing={2}>
+            <Button component="label" variant="outlined" disabled={packageImportLoading}>
+              {packageFile ? `Пакет: ${packageFile.name}` : 'Выбрать JSON-пакет'}
+              <input hidden type="file" accept=".json,application/json" onChange={(event) => {
+                setPackageFile(event.target.files?.[0] || null);
+                setPackagePreview(null);
+                event.target.value = '';
+              }} />
+            </Button>
+            <Button component="label" variant="outlined" disabled={packageImportLoading}>
+              {packageAssets.length ? `Ассетов выбрано: ${packageAssets.length}` : 'Выбрать ассеты (PNG/JPG/GIF/WEBP)'}
+              <input hidden type="file" multiple accept=".png,.jpg,.jpeg,.gif,.webp" onChange={(event) => {
+                setPackageAssets(Array.from(event.target.files || []));
+                setPackagePreview(null);
+                event.target.value = '';
+              }} />
+            </Button>
+            {packagePreview && (
+              <Alert severity={packagePreview.valid ? 'success' : 'error'}>
+                <Typography variant="subtitle2">{packagePreview.valid ? 'Пакет готов к импорту' : 'Пакет требует исправлений'}</Typography>
+                <Typography variant="body2">
+                  Узлов: {packagePreview.nodes}; уроков: {packagePreview.lessons}; лекций: {packagePreview.lectures}; тестов: {packagePreview.quizzes}; Snap-заданий: {packagePreview.snap_tasks}; ассетов: {packagePreview.assets}.
+                </Typography>
+                {!!packagePreview.missing_assets.length && <Typography variant="body2">Не найдены ассеты: {packagePreview.missing_assets.join(', ')}</Typography>}
+                {!!packagePreview.errors.length && <Typography variant="body2">Ошибки: {packagePreview.errors.join('; ')}</Typography>}
+                {!!packagePreview.warnings.length && <Typography variant="body2">Предупреждения: {packagePreview.warnings.join('; ')}</Typography>}
+              </Alert>
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={closePackageImport} disabled={packageImportLoading}>Отмена</Button>
+          <Button variant="outlined" onClick={previewPackage} disabled={!packageFile || packageImportLoading}>
+            {packageImportLoading ? <CircularProgress size={18} /> : 'Проверить'}
+          </Button>
+          <Button variant="contained" onClick={importPackage} disabled={!packagePreview?.valid || packageImportLoading}>
+            Создать черновик
+          </Button>
         </DialogActions>
       </Dialog>
 

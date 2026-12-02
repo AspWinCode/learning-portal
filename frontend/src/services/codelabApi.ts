@@ -78,6 +78,29 @@ export interface CodelabCourseValidation {
   warnings: CodelabValidationError[];
 }
 
+export interface CodelabPackageImportPreview {
+  valid: boolean;
+  course_title: string;
+  module_title: string;
+  nodes: number;
+  lessons: number;
+  lectures: number;
+  quizzes: number;
+  snap_tasks: number;
+  assets: number;
+  missing_assets: string[];
+  errors: string[];
+  warnings: string[];
+}
+
+export interface CodelabPackageImportResult {
+  course_id: number;
+  created_items: number;
+  uploaded_assets: number;
+  asset_urls: Record<string, string>;
+  published: boolean;
+}
+
 // 4 фиксированных структурных уровня — каждый следующий только внутри
 // предыдущего (app/services/tree_rules.py в Codelab); контент лежит на любом
 // из них или в корне курса.
@@ -361,6 +384,18 @@ export const codelabStudioApi = {
   getValidation: (courseId: number): Promise<CodelabCourseValidation> => api.get(`${B}/courses/${courseId}/validation`).then((r) => r.data),
   publishCourse: (courseId: number): Promise<CodelabCourse> => api.post(`${B}/courses/${courseId}/publish`).then((r) => r.data),
   unpublishCourse: (courseId: number): Promise<CodelabCourse> => api.post(`${B}/courses/${courseId}/unpublish`).then((r) => r.data),
+  previewImportPackage: (courseId: number, packageFile: File, assetFiles: File[]): Promise<CodelabPackageImportPreview> => {
+    const form = new FormData();
+    form.append('package', packageFile);
+    assetFiles.forEach((file) => form.append('assets', file));
+    return api.post(`${B}/courses/${courseId}/import-package/preview`, form).then((r) => r.data);
+  },
+  importPackage: (courseId: number, packageFile: File, assetFiles: File[], publish = false): Promise<CodelabPackageImportResult> => {
+    const form = new FormData();
+    form.append('package', packageFile);
+    assetFiles.forEach((file) => form.append('assets', file));
+    return api.post(`${B}/courses/${courseId}/import-package`, form, { params: { publish } }).then((r) => r.data);
+  },
 
   listSubmissions: (courseId: number): Promise<CodelabSubmissionReview[]> =>
     api.get(`${B}/courses/${courseId}/submissions`).then((r) => r.data),

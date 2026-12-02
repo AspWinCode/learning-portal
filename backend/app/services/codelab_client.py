@@ -60,6 +60,7 @@ async def _request(
     method: str, path: str, user, *, json: Any = None,
     extra_params: Optional[Dict[str, str]] = None,
     files: Optional[Any] = None,
+    timeout: float = 20,
 ) -> Any:
     params = _staff_params(user)
     signature = _sign(params["staff_external_ref"])
@@ -67,7 +68,7 @@ async def _request(
         params.update(extra_params)
     url = f"{CODELAB_ADMIN_BASE}{path}?{urlencode(params)}"
 
-    async with httpx.AsyncClient(timeout=20) as client:
+    async with httpx.AsyncClient(timeout=timeout) as client:
         res = await client.request(method, url, json=json, files=files, headers={"X-LP-Signature": signature})
 
     if not res.is_success:
@@ -250,7 +251,10 @@ async def upload_file(user, filename: str, content_type: str, data: bytes) -> di
 async def preview_import_package(user, course_id: int, package_filename: str, package_data: bytes, assets: List[tuple[str, bytes, str]]) -> dict:
     files = [("package", (package_filename, package_data, "application/json"))]
     files.extend(("assets", (filename, data, content_type or "application/octet-stream")) for filename, data, content_type in assets)
-    return await _request("POST", f"/api/lms-admin/courses/{course_id}/import-package/preview", user, files=files)
+    return await _request(
+        "POST", f"/api/lms-admin/courses/{course_id}/import-package/preview", user,
+        files=files, timeout=180,
+    )
 
 
 async def import_package(user, course_id: int, package_filename: str, package_data: bytes, assets: List[tuple[str, bytes, str]], publish: bool = False) -> dict:
@@ -258,7 +262,7 @@ async def import_package(user, course_id: int, package_filename: str, package_da
     files.extend(("assets", (filename, data, content_type or "application/octet-stream")) for filename, data, content_type in assets)
     return await _request(
         "POST", f"/api/lms-admin/courses/{course_id}/import-package", user,
-        files=files, extra_params={"publish": str(publish).lower()},
+        files=files, extra_params={"publish": str(publish).lower()}, timeout=180,
     )
 
 

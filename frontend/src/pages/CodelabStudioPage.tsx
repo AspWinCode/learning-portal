@@ -1870,6 +1870,9 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
   const [data, setData] = useState<CodelabCourseAnalytics | null>(null);
   const [loading, setLoading] = useState(false);
   const [remindingStudentId, setRemindingStudentId] = useState<number | null>(null);
+  const [riskFilter, setRiskFilter] = useState<'all' | 'checklist' | 'failed' | 'overdue'>('all');
+  const [riskSort, setRiskSort] = useState<'urgent' | 'activity'>('urgent');
+  const [remindedStudentIds, setRemindedStudentIds] = useState<Set<number>>(new Set());
 
   useEffect(() => {
     api.listCourses()
@@ -1895,6 +1898,7 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
     setRemindingStudentId(studentId);
     try {
       await api.remindCourseStudent(courseId, studentId, reason);
+      setRemindedStudentIds((current) => new Set(current).add(studentId));
       onToast({ msg: 'Напоминание отправлено' });
     } catch (e: any) {
       onToast({ msg: errMsg(e), err: true });
@@ -1907,6 +1911,38 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
     const match = externalRef.match(/^lp-student-(\d+)$/);
     if (match) navigate(`/students?detail=${match[1]}`);
     else onToast({ msg: 'Не удалось определить карточку ученика', err: true });
+  };
+
+  const riskStudents = data?.stuck_students
+    .filter((student) => riskFilter === 'all'
+      || (riskFilter === 'checklist' && student.checklist_steps_done < student.checklist_steps_total)
+      || (riskFilter === 'failed' && student.failed_attempts >= 2)
+      || (riskFilter === 'overdue' && student.overdue))
+    .sort((a, b) => riskSort === 'urgent'
+      ? Number(b.overdue) - Number(a.overdue) || b.failed_attempts - a.failed_attempts || a.student_full_name.localeCompare(b.student_full_name)
+      : (b.last_activity_at || '').localeCompare(a.last_activity_at || '')) ?? [];
+
+  const exportRiskCsv = () => {
+    if (!riskStudents.length) return;
+    const escape = (value: string | number | boolean | null) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const lines = [
+      ['Ученик', 'Сигнал', 'Чек-листы', 'Неудачные попытки', 'Просрочено', 'Последняя активность'],
+      ...riskStudents.map((student) => [
+        student.student_full_name,
+        student.reason,
+        `${student.checklist_steps_done}/${student.checklist_steps_total}`,
+        student.failed_attempts,
+        student.overdue ? 'да' : 'нет',
+        student.last_activity_at ? new Date(student.last_activity_at).toLocaleString('ru-RU') : 'нет данных',
+      ]),
+    ].map((row) => row.map(escape).join(';'));
+    const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'codelab-risk-students.csv';
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -1978,6 +2014,19 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
           </Table>
 
           <Typography variant="subtitle2" sx={{ mt: 3, mb: 1 }}>Ученики, которым нужна помощь</Typography>
+          <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ mb: 1 }}>
+            <Select size="small" value={riskFilter} onChange={(e) => setRiskFilter(e.target.value as typeof riskFilter)}>
+              <MenuItem value="all">Все сигналы</MenuItem>
+              <MenuItem value="checklist">Незавершённые чек-листы</MenuItem>
+              <MenuItem value="failed">Повторные ошибки</MenuItem>
+              <MenuItem value="overdue">Просрочено</MenuItem>
+            </Select>
+            <Select size="small" value={riskSort} onChange={(e) => setRiskSort(e.target.value as typeof riskSort)}>
+              <MenuItem value="urgent">Сначала срочные</MenuItem>
+              <MenuItem value="activity">По последней активности</MenuItem>
+            </Select>
+            <Button size="small" variant="outlined" onClick={exportRiskCsv} disabled={!riskStudents.length}>Выгрузить CSV</Button>
+          </Stack>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -1988,7 +2037,7 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
               </TableRow>
             </TableHead>
             <TableBody>
-              {data.stuck_students.map((student) => (
+              {riskStudents.map((student) => (
                 <TableRow key={student.user_id}>
                   <TableCell>
                     <Button size="small" onClick={() => openStudentCard(student.student_external_ref)}>
@@ -1998,13 +2047,13 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
                   <TableCell>{student.reason}</TableCell>
                   <TableCell>{student.last_activity_at ? new Date(student.last_activity_at).toLocaleString('ru-RU') : 'нет данных'}</TableCell>
                   <TableCell align="right">
-                    <Button size="small" onClick={() => remindStudent(student.user_id, student.reason)} disabled={remindingStudentId === student.user_id}>
-                      {remindingStudentId === student.user_id ? 'Отправляем…' : 'Напомнить'}
+                    <Button size="small" onClick={() => remindStudent(student.user_id, student.reason)} disabled={remindingStudentId === student.user_id || remindedStudentIds.has(student.user_id)}>
+                      {remindingStudentId === student.user_id ? 'Отправляем…' : remindedStudentIds.has(student.user_id) ? 'Отправлено' : 'Напомнить'}
                     </Button>
                   </TableCell>
                 </TableRow>
               ))}
-              {data.stuck_students.length === 0 && (
+              {riskStudents.length === 0 && (
                 <TableRow><TableCell colSpan={4}><Typography variant="caption" color="text.secondary">Явных сигналов риска нет</Typography></TableCell></TableRow>
               )}
             </TableBody>

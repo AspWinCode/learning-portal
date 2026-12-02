@@ -220,6 +220,7 @@ const FinanceOverviewPageContent: React.FC = () => {
   const [bulkTargetId, setBulkTargetId] = useState<number | ''>('');
   const [bulkArticleId, setBulkArticleId] = useState<number | ''>('');
   const [bulkApplying, setBulkApplying] = useState(false);
+  const modelDataRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [manualDialogOpen, setManualDialogOpen] = useState(false);
   const [manualAccountId, setManualAccountId] = useState<number | ''>('');
@@ -390,6 +391,10 @@ const FinanceOverviewPageContent: React.FC = () => {
 
   useEffect(() => {
     loadBase();
+  }, []);
+
+  useEffect(() => () => {
+    if (modelDataRefreshTimer.current) clearTimeout(modelDataRefreshTimer.current);
   }, []);
 
   useEffect(() => {
@@ -737,9 +742,43 @@ const FinanceOverviewPageContent: React.FC = () => {
     rowId: number,
     payload: Parameters<typeof financeApi.updateTransaction>[1]
   ) => {
-    const updated = await financeApi.updateTransaction(rowId, payload);
-    setJournalRows((prev) => prev.map((item) => (item.id === rowId ? updated : item)));
-    if (selectedTargetId) await loadModelData(selectedTargetId);
+    const previousRows = journalRows;
+    const target = 'target_id' in payload
+      ? targets.find((item) => item.id === payload.target_id)
+      : undefined;
+    const article = 'article_id' in payload
+      ? allArticles.find((item) => item.id === payload.article_id)
+      : undefined;
+
+    // Keep the journal responsive while the PATCH is in flight. The server
+    // response below remains the source of truth, but the selected value is
+    // reflected immediately instead of waiting for model/dashboard queries.
+    setJournalRows((prev) => prev.map((item) => item.id === rowId
+      ? {
+          ...item,
+          ...payload,
+          ...(target ? { target_name: target.name, target_code: target.code } : {}),
+          ...(article ? { article_name: article.name } : {}),
+        }
+      : item));
+
+    try {
+      const updated = await financeApi.updateTransaction(rowId, payload);
+      setJournalRows((prev) => prev.map((item) => (item.id === rowId ? updated : item)));
+
+      // Recompute dashboard/model data once after a short burst of inline
+      // edits, rather than starting five requests for every changed cell.
+      if (selectedTargetId) {
+        if (modelDataRefreshTimer.current) clearTimeout(modelDataRefreshTimer.current);
+        modelDataRefreshTimer.current = setTimeout(() => {
+          void loadModelData(selectedTargetId);
+          modelDataRefreshTimer.current = null;
+        }, 400);
+      }
+    } catch (err: any) {
+      setJournalRows(previousRows);
+      setError(err?.response?.data?.detail || err?.message || 'Не удалось обновить операцию');
+    }
   };
 
   const deleteJournalTransaction = async (rowId: number) => {

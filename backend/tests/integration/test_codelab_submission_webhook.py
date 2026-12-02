@@ -5,6 +5,7 @@ no auth token — this endpoint is system-to-system) against a real DB.
 import hashlib
 import hmac
 import json
+import os
 import uuid
 
 import pytest
@@ -12,7 +13,10 @@ from fastapi.testclient import TestClient
 
 from tests.integration.conftest import _is_db_configured
 
-pytestmark = pytest.mark.skipif(not _is_db_configured(), reason="Integration tests require a configured DATABASE_URL")
+pytestmark = pytest.mark.skipif(
+    not _is_db_configured() or not os.getenv("SSO_KODEX_SHARED_SECRET"),
+    reason="Integration tests require DATABASE_URL and SSO_KODEX_SHARED_SECRET",
+)
 
 
 def _get_session():

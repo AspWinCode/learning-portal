@@ -3,7 +3,7 @@ import hmac
 import json
 import logging
 import os
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from fastapi import APIRouter, Body, Depends, File as FastAPIFile, HTTPException, Query, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session

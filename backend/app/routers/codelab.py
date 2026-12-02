@@ -886,11 +886,22 @@ async def admin_list_course_student_reminders(
     allowed = None
     if auth.resolve_effective_role(current_user) == UserRole.TRAINER:
         allowed = _trainer_student_ids(db, current_user.id)
+    return _latest_course_student_reminders(rows, course_id, allowed)
+
+
+def _latest_course_student_reminders(rows, course_id: int, allowed_student_ids=None) -> list[dict]:
+    """Оставляет последнее напоминание на ученика; rows уже отсортированы."""
     result = []
+    seen_student_ids = set()
     for row in rows:
         details = row.details or {}
-        if details.get("course_id") != course_id or (allowed is not None and row.entity_id not in allowed):
+        if details.get("course_id") != course_id or (
+            allowed_student_ids is not None and row.entity_id not in allowed_student_ids
+        ):
             continue
+        if row.entity_id in seen_student_ids:
+            continue
+        seen_student_ids.add(row.entity_id)
         result.append({"student_id": row.entity_id, "sent_at": row.created_at})
     return result
 

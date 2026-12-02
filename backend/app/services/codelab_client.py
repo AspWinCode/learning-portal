@@ -281,7 +281,3 @@ async def remind_course_student(user, course_id: int, student_id: int, reason: O
         "POST", f"/api/lms-admin/courses/{course_id}/students/{student_id}/remind", user,
         json={"reason": reason} if reason else {},
     )
-
-
-async def list_course_student_reminders(user, course_id: int) -> List[dict]:
-    return await _request("GET", f"/api/lms-admin/courses/{course_id}/student-reminders", user)

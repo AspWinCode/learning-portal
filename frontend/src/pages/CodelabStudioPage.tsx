@@ -1872,7 +1872,7 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
   const [remindingStudentId, setRemindingStudentId] = useState<number | null>(null);
   const [riskFilter, setRiskFilter] = useState<'all' | 'checklist' | 'failed' | 'overdue'>('all');
   const [riskSort, setRiskSort] = useState<'urgent' | 'activity'>('urgent');
-  const [remindedStudentIds, setRemindedStudentIds] = useState<Set<number>>(new Set());
+  const [reminderSentAt, setReminderSentAt] = useState<Record<number, string>>({});
 
   useEffect(() => {
     api.listCourses()
@@ -1885,7 +1885,12 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
     setCourseId(id);
     setLoading(true);
     try {
-      setData(await api.getAnalytics(id));
+      const [analytics, reminders] = await Promise.all([
+        api.getAnalytics(id),
+        api.listCourseStudentReminders(id).catch(() => []),
+      ]);
+      setData(analytics);
+      setReminderSentAt(Object.fromEntries(reminders.map((reminder) => [reminder.student_id, reminder.sent_at])));
     } catch (e: any) {
       onToast({ msg: errMsg(e), err: true });
     } finally {
@@ -1895,10 +1900,12 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
 
   const remindStudent = async (studentId: number, reason: string) => {
     if (courseId === '') return;
+    const previousSentAt = reminderSentAt[studentId];
+    if (previousSentAt && !window.confirm('Напоминание уже отправлялось. Отправить его повторно?')) return;
     setRemindingStudentId(studentId);
     try {
       await api.remindCourseStudent(courseId, studentId, reason);
-      setRemindedStudentIds((current) => new Set(current).add(studentId));
+      setReminderSentAt((current) => ({ ...current, [studentId]: new Date().toISOString() }));
       onToast({ msg: 'Напоминание отправлено' });
     } catch (e: any) {
       onToast({ msg: errMsg(e), err: true });
@@ -2047,8 +2054,8 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
                   <TableCell>{student.reason}</TableCell>
                   <TableCell>{student.last_activity_at ? new Date(student.last_activity_at).toLocaleString('ru-RU') : 'нет данных'}</TableCell>
                   <TableCell align="right">
-                    <Button size="small" onClick={() => remindStudent(student.user_id, student.reason)} disabled={remindingStudentId === student.user_id || remindedStudentIds.has(student.user_id)}>
-                      {remindingStudentId === student.user_id ? 'Отправляем…' : remindedStudentIds.has(student.user_id) ? 'Отправлено' : 'Напомнить'}
+                    <Button size="small" onClick={() => remindStudent(student.user_id, student.reason)} disabled={remindingStudentId === student.user_id}>
+                      {remindingStudentId === student.user_id ? 'Отправляем…' : reminderSentAt[student.user_id] ? `Повторить (${new Date(reminderSentAt[student.user_id]).toLocaleDateString('ru-RU')})` : 'Напомнить'}
                     </Button>
                   </TableCell>
                 </TableRow>

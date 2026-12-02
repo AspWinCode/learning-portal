@@ -309,6 +309,11 @@ export interface CodelabStuckStudent {
   reason: string;
 }
 
+export interface CodelabStudentReminder {
+  student_id: number;
+  sent_at: string;
+}
+
 export interface CodelabUser {
   id: number;
   external_ref: string;
@@ -382,6 +387,8 @@ export const codelabStudioApi = {
     api.post(`${B}/courses/${courseId}/projects/${itemId}/submissions/${submissionId}/remind`).then(() => undefined),
   remindCourseStudent: (courseId: number, studentId: number, reason: string): Promise<void> =>
     api.post(`${B}/courses/${courseId}/students/${studentId}/remind`, { reason }).then(() => undefined),
+  listCourseStudentReminders: (courseId: number): Promise<CodelabStudentReminder[]> =>
+    api.get(`${B}/courses/${courseId}/student-reminders`).then((r) => r.data),
   listPendingReviews: (): Promise<CodelabPendingReview[]> =>
     api.get('/codelab/trainer/pending-reviews').then((r) => r.data),
   listTrainerSubmissions: (): Promise<CodelabTrainerSubmission[]> =>

@@ -13,6 +13,7 @@ from app.database import get_db
 from app.models import (
     CourseCatalogItem,
     CourseCatalogItemKind,
+    ActionLog,
     Group,
     GroupStudent,
     Student,
@@ -857,7 +858,7 @@ async def admin_remind_project_submission(
 
 @router.post("/admin/courses/{course_id}/students/{student_id}/remind")
 async def admin_remind_course_student(
-    course_id: int, student_id: int, reason: Optional[str] = Body(default=None, embed=True),
+    course_id: int, student_id: int, payload: dict = Body(default={}),
     current_user: User = Depends(_submissions_view), db: Session = Depends(get_db),
 ):
     """Адресное напоминание ученику из аналитики риска курса."""
@@ -865,11 +866,32 @@ async def admin_remind_course_student(
         if student_id not in _trainer_student_ids(db, current_user.id):
             raise HTTPException(status_code=403, detail="Ученик не входит в вашу группу")
     try:
-        result = await cl.remind_course_student(current_user, course_id, student_id, reason)
+        result = await cl.remind_course_student(current_user, course_id, student_id, payload.get("reason"))
     except CodelabError as e:
         _raise(e)
         return
     log_action(db, current_user.id, "remind", "codelab_course_student", student_id, {"course_id": course_id})
+    return result
+
+
+@router.get("/admin/courses/{course_id}/student-reminders")
+async def admin_list_course_student_reminders(
+    course_id: int, current_user: User = Depends(_submissions_view), db: Session = Depends(get_db),
+):
+    """История адресных напоминаний для защиты от повторной отправки."""
+    rows = db.query(ActionLog).filter(
+        ActionLog.action_type == "remind",
+        ActionLog.entity_type == "codelab_course_student",
+    ).order_by(ActionLog.created_at.desc()).all()
+    allowed = None
+    if auth.resolve_effective_role(current_user) == UserRole.TRAINER:
+        allowed = _trainer_student_ids(db, current_user.id)
+    result = []
+    for row in rows:
+        details = row.details or {}
+        if details.get("course_id") != course_id or (allowed is not None and row.entity_id not in allowed):
+            continue
+        result.append({"student_id": row.entity_id, "sent_at": row.created_at})
     return result
 
 

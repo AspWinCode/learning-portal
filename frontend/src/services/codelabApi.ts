@@ -103,6 +103,10 @@ export interface CodelabQuizOption {
 export interface CodelabQuizQuestion {
   text: string;
   options: CodelabQuizOption[];
+  kind?: 'choice' | 'short_text';
+  accepted_answers?: string[];
+  case_sensitive?: boolean;
+  ignore_spaces?: boolean;
 }
 
 export interface CodelabLearningItem {

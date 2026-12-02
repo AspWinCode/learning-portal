@@ -570,6 +570,10 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
     setQuizQuestions((prev) => prev.map((q, idx) => (idx === qi ? { ...q, options: q.options.map((o, j) => (j === oi ? { ...o, text } : o)) } : q)));
   const toggleOptionCorrect = (qi: number, oi: number) =>
     setQuizQuestions((prev) => prev.map((q, idx) => (idx === qi ? { ...q, options: q.options.map((o, j) => (j === oi ? { ...o, correct: !o.correct } : o)) } : q)));
+  const updateQuestionKind = (qi: number, kind: 'choice' | 'short_text') =>
+    setQuizQuestions((prev) => prev.map((q, idx) => (idx === qi ? { ...q, kind } : q)));
+  const updateAcceptedAnswers = (qi: number, value: string) =>
+    setQuizQuestions((prev) => prev.map((q, idx) => (idx === qi ? { ...q, accepted_answers: value.split(/\r?\n/).map((v) => v.trim()).filter(Boolean) } : q)));
 
   // Импорт вопросов из вставленного текста: вопросы разделены пустой строкой,
   // внутри вопроса первая строка — текст вопроса, следующие — варианты;
@@ -666,7 +670,14 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
       } else if (nodeDialog.type === 'quiz') {
         const questions = quizQuestions
           .filter((q) => q.text.trim())
-          .map((q) => ({ text: q.text, options: q.options.filter((o) => o.text.trim()) }));
+          .map((q) => ({
+            text: q.text,
+            kind: q.kind || 'choice',
+            options: (q.kind || 'choice') === 'short_text' ? [] : q.options.filter((o) => o.text.trim()),
+            accepted_answers: q.kind === 'short_text' ? (q.accepted_answers || []) : [],
+            case_sensitive: q.case_sensitive || false,
+            ignore_spaces: q.ignore_spaces !== false,
+          }));
         if (nodeDialog.editing) {
           await api.updateItem(nodeDialog.editing.id, { title: nodeTitle, quiz_questions: questions });
           onToast({ msg: 'Тест обновлён' });
@@ -1337,29 +1348,51 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
                     fullWidth size="small" label={`Вопрос ${qi + 1}`}
                     value={q.text} onChange={(e) => updateQuestionText(qi, e.target.value)}
                   />
+                  <TextField
+                    select size="small" label="Тип" value={q.kind || 'choice'}
+                    onChange={(e) => updateQuestionKind(qi, e.target.value as 'choice' | 'short_text')}
+                    SelectProps={{ native: true }} sx={{ minWidth: 150 }}
+                  >
+                    <option value="choice">Варианты</option>
+                    <option value="short_text">Короткий ответ</option>
+                  </TextField>
                   <IconButton size="small" onClick={() => removeQuestionRow(qi)} disabled={quizQuestions.length === 1}>
                     <DeleteIcon fontSize="small" />
                   </IconButton>
                 </Stack>
-                <Stack spacing={1} sx={{ pl: 2 }}>
-                  {q.options.map((o, oi) => (
-                    <Stack key={oi} direction="row" spacing={1} alignItems="center">
-                      <FormControlLabel
-                        sx={{ m: 0 }}
-                        control={<Checkbox size="small" checked={o.correct} onChange={() => toggleOptionCorrect(qi, oi)} />}
-                        label=""
-                      />
-                      <TextField
-                        fullWidth size="small" label={`Вариант ${oi + 1}`}
-                        value={o.text} onChange={(e) => updateOptionText(qi, oi, e.target.value)}
-                      />
-                      <IconButton size="small" onClick={() => removeOptionRow(qi, oi)} disabled={q.options.length <= 2}>
-                        <DeleteIcon fontSize="small" />
-                      </IconButton>
-                    </Stack>
-                  ))}
-                  <Button size="small" onClick={() => addOptionRow(qi)} sx={{ alignSelf: 'flex-start' }}>+ Вариант</Button>
-                </Stack>
+                {q.kind === 'short_text' ? (
+                  <Stack spacing={1} sx={{ pl: 2 }}>
+                    <TextField
+                      fullWidth multiline minRows={2} size="small"
+                      label="Допустимые ответы — по одному на строке"
+                      value={(q.accepted_answers || []).join('\n')}
+                      onChange={(e) => updateAcceptedAnswers(qi, e.target.value)}
+                    />
+                    <Typography variant="caption" color="text.secondary">
+                      По умолчанию регистр и пробелы не учитываются.
+                    </Typography>
+                  </Stack>
+                ) : (
+                  <Stack spacing={1} sx={{ pl: 2 }}>
+                    {q.options.map((o, oi) => (
+                      <Stack key={oi} direction="row" spacing={1} alignItems="center">
+                        <FormControlLabel
+                          sx={{ m: 0 }}
+                          control={<Checkbox size="small" checked={o.correct} onChange={() => toggleOptionCorrect(qi, oi)} />}
+                          label=""
+                        />
+                        <TextField
+                          fullWidth size="small" label={`Вариант ${oi + 1}`}
+                          value={o.text} onChange={(e) => updateOptionText(qi, oi, e.target.value)}
+                        />
+                        <IconButton size="small" onClick={() => removeOptionRow(qi, oi)} disabled={q.options.length <= 2}>
+                          <DeleteIcon fontSize="small" />
+                        </IconButton>
+                      </Stack>
+                    ))}
+                    <Button size="small" onClick={() => addOptionRow(qi)} sx={{ alignSelf: 'flex-start' }}>+ Вариант</Button>
+                  </Stack>
+                )}
               </Paper>
             ))}
           </Stack>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, CardActionArea, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, FormControlLabel, IconButton, List, ListItemText, Menu, MenuItem, Paper, Select,
@@ -1863,6 +1864,7 @@ function SubmissionsTab({ onToast }: { onToast: (t: Toast) => void }) {
 // ─────────────────────────── Аналитика (ANA-001/002/005) ───────────────────────
 
 function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
+  const navigate = useNavigate();
   const [courses, setCourses] = useState<CodelabCourse[]>([]);
   const [courseId, setCourseId] = useState<number | ''>('');
   const [data, setData] = useState<CodelabCourseAnalytics | null>(null);
@@ -1899,6 +1901,12 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
     } finally {
       setRemindingStudentId(null);
     }
+  };
+
+  const openStudentCard = (externalRef: string) => {
+    const match = externalRef.match(/^lp-student-(\d+)$/);
+    if (match) navigate(`/students?detail=${match[1]}`);
+    else onToast({ msg: 'Не удалось определить карточку ученика', err: true });
   };
 
   return (
@@ -1982,7 +1990,11 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
             <TableBody>
               {data.stuck_students.map((student) => (
                 <TableRow key={student.user_id}>
-                  <TableCell>{student.student_full_name}</TableCell>
+                  <TableCell>
+                    <Button size="small" onClick={() => openStudentCard(student.student_external_ref)}>
+                      {student.student_full_name}
+                    </Button>
+                  </TableCell>
                   <TableCell>{student.reason}</TableCell>
                   <TableCell>{student.last_activity_at ? new Date(student.last_activity_at).toLocaleString('ru-RU') : 'нет данных'}</TableCell>
                   <TableCell align="right">

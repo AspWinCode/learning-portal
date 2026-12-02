@@ -299,6 +299,7 @@ export interface CodelabCourseAnalytics {
 
 export interface CodelabStuckStudent {
   user_id: number;
+  student_external_ref: string;
   student_full_name: string;
   checklist_steps_total: number;
   checklist_steps_done: number;

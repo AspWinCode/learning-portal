@@ -1867,6 +1867,7 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
   const [courseId, setCourseId] = useState<number | ''>('');
   const [data, setData] = useState<CodelabCourseAnalytics | null>(null);
   const [loading, setLoading] = useState(false);
+  const [remindingStudentId, setRemindingStudentId] = useState<number | null>(null);
 
   useEffect(() => {
     api.listCourses()
@@ -1884,6 +1885,19 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
       onToast({ msg: errMsg(e), err: true });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const remindStudent = async (studentId: number, reason: string) => {
+    if (courseId === '') return;
+    setRemindingStudentId(studentId);
+    try {
+      await api.remindCourseStudent(courseId, studentId, reason);
+      onToast({ msg: 'Напоминание отправлено' });
+    } catch (e: any) {
+      onToast({ msg: errMsg(e), err: true });
+    } finally {
+      setRemindingStudentId(null);
     }
   };
 
@@ -1962,6 +1976,7 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
                 <TableCell>Ученик</TableCell>
                 <TableCell>Сигнал</TableCell>
                 <TableCell>Последняя активность</TableCell>
+                <TableCell />
               </TableRow>
             </TableHead>
             <TableBody>
@@ -1970,10 +1985,15 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
                   <TableCell>{student.student_full_name}</TableCell>
                   <TableCell>{student.reason}</TableCell>
                   <TableCell>{student.last_activity_at ? new Date(student.last_activity_at).toLocaleString('ru-RU') : 'нет данных'}</TableCell>
+                  <TableCell align="right">
+                    <Button size="small" onClick={() => remindStudent(student.user_id, student.reason)} disabled={remindingStudentId === student.user_id}>
+                      {remindingStudentId === student.user_id ? 'Отправляем…' : 'Напомнить'}
+                    </Button>
+                  </TableCell>
                 </TableRow>
               ))}
               {data.stuck_students.length === 0 && (
-                <TableRow><TableCell colSpan={3}><Typography variant="caption" color="text.secondary">Явных сигналов риска нет</Typography></TableCell></TableRow>
+                <TableRow><TableCell colSpan={4}><Typography variant="caption" color="text.secondary">Явных сигналов риска нет</Typography></TableCell></TableRow>
               )}
             </TableBody>
           </Table>

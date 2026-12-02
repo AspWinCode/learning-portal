@@ -3,9 +3,9 @@ import hmac
 import json
 import logging
 import os
-from typing import Dict, List
+from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, File as FastAPIFile, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File as FastAPIFile, HTTPException, Query, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app import auth
@@ -852,6 +852,24 @@ async def admin_remind_project_submission(
         _raise(e)
         return
     log_action(db, current_user.id, "remind", "codelab_project_submission", submission_id, {})
+    return result
+
+
+@router.post("/admin/courses/{course_id}/students/{student_id}/remind")
+async def admin_remind_course_student(
+    course_id: int, student_id: int, reason: Optional[str] = Body(default=None, embed=True),
+    current_user: User = Depends(_submissions_view), db: Session = Depends(get_db),
+):
+    """Адресное напоминание ученику из аналитики риска курса."""
+    if auth.resolve_effective_role(current_user) == UserRole.TRAINER:
+        if student_id not in _trainer_student_ids(db, current_user.id):
+            raise HTTPException(status_code=403, detail="Ученик не входит в вашу группу")
+    try:
+        result = await cl.remind_course_student(current_user, course_id, student_id, reason)
+    except CodelabError as e:
+        _raise(e)
+        return
+    log_action(db, current_user.id, "remind", "codelab_course_student", student_id, {"course_id": course_id})
     return result
 
 

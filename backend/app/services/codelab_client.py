@@ -274,3 +274,10 @@ async def review_project_submission(user, submission_id: int, decision: str, sco
 
 async def remind_project_submission(user, submission_id: int) -> dict:
     return await _request("POST", f"/api/lms-admin/projects/submissions/{submission_id}/remind", user)
+
+
+async def remind_course_student(user, course_id: int, student_id: int, reason: Optional[str] = None) -> dict:
+    return await _request(
+        "POST", f"/api/lms-admin/courses/{course_id}/students/{student_id}/remind", user,
+        json={"reason": reason} if reason else {},
+    )

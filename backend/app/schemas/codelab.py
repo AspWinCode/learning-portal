@@ -11,6 +11,8 @@ class CodelabCourseProgress(BaseModel):
     tasks_solved: int = 0
     tasks_total: int = 0
     points: int = 0
+    checklist_steps_total: int = 0
+    checklist_steps_done: int = 0
 
 
 class CodelabSubmission(BaseModel):
@@ -30,6 +32,8 @@ class CodelabStudentProgress(BaseModel):
     rank_name: Optional[str] = None
     courses: List[CodelabCourseProgress] = []
     recent_submissions: List[CodelabSubmission] = []
+    checklist_steps_total: int = 0
+    checklist_steps_done: int = 0
 
 
 # ─── Вебхук публикации курса — ведёт пункт витрины `codelab-<course_id>` ───────

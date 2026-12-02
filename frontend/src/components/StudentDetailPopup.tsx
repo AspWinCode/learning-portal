@@ -1781,6 +1781,9 @@ const StudentDetailPopup: React.FC<StudentDetailPopupProps> = ({ open, onClose, 
                                   Баллы: {codelabDetail.points_total}
                                   {codelabDetail.rank_name ? ` · ${codelabDetail.rank_name}` : ''}
                                 </Typography>
+                                <Typography variant="caption" color="text.secondary">
+                                  Чек-листы: {codelabDetail.checklist_steps_done} / {codelabDetail.checklist_steps_total} шагов
+                                </Typography>
                                 {codelabDetail.courses.length === 0 ? (
                                   <Typography variant="caption" color="text.secondary">Курсов ещё не открывал.</Typography>
                                 ) : (
@@ -1793,6 +1796,9 @@ const StudentDetailPopup: React.FC<StudentDetailPopupProps> = ({ open, onClose, 
                                         </Stack>
                                         <Typography variant="caption" color="text.secondary">
                                           Решено задач: {c.tasks_solved} / {c.tasks_total}
+                                        </Typography>
+                                        <Typography variant="caption" color="text.secondary" display="block">
+                                          Чек-лист: {c.checklist_steps_done} / {c.checklist_steps_total} шагов
                                         </Typography>
                                       </Box>
                                     ))}

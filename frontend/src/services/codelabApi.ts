@@ -9,6 +9,8 @@ export interface CodelabCourseProgress {
   tasks_solved: number;
   tasks_total: number;
   points: number;
+  checklist_steps_total: number;
+  checklist_steps_done: number;
 }
 
 export interface CodelabSubmission {
@@ -25,6 +27,8 @@ export interface CodelabStudentProgress {
   rank_name: string | null;
   courses: CodelabCourseProgress[];
   recent_submissions: CodelabSubmission[];
+  checklist_steps_total: number;
+  checklist_steps_done: number;
 }
 
 export const getStudentCodelabProgress = (studentId: number): Promise<CodelabStudentProgress> =>

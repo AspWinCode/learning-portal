@@ -11,6 +11,17 @@ export interface CodelabCourseProgress {
   points: number;
   checklist_steps_total: number;
   checklist_steps_done: number;
+  items?: Array<{
+    item_id: number;
+    title: string;
+    type: string;
+    completed: boolean;
+    attempts: number;
+    step_checks: boolean[];
+    step_total: number;
+    last_verdict: string | null;
+    last_score: number | null;
+  }>;
 }
 
 export interface CodelabSubmission {

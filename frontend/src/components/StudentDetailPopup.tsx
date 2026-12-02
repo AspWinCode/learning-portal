@@ -1800,6 +1800,17 @@ const StudentDetailPopup: React.FC<StudentDetailPopupProps> = ({ open, onClose, 
                                         <Typography variant="caption" color="text.secondary" display="block">
                                           Чек-лист: {c.checklist_steps_done} / {c.checklist_steps_total} шагов
                                         </Typography>
+                                        {c.items && c.items.length > 0 && (
+                                          <Stack spacing={0.25} sx={{ mt: 0.75 }}>
+                                            {c.items.map((item) => (
+                                              <Typography key={item.item_id} variant="caption" color="text.secondary">
+                                                {item.completed ? '✓' : '○'} {item.title} · попыток: {item.attempts}
+                                                {item.step_total > 0 ? ` · шаги: ${item.step_checks.filter(Boolean).length}/${item.step_total}` : ''}
+                                                {item.last_verdict ? ` · ${item.last_verdict}` : ''}
+                                              </Typography>
+                                            ))}
+                                          </Stack>
+                                        )}
                                       </Box>
                                     ))}
                                   </Stack>

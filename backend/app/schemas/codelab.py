@@ -13,6 +13,7 @@ class CodelabCourseProgress(BaseModel):
     points: int = 0
     checklist_steps_total: int = 0
     checklist_steps_done: int = 0
+    items: List[dict] = []
 
 
 class CodelabSubmission(BaseModel):

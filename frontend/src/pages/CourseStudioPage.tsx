@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -39,6 +39,7 @@ import {
   CourseTopic,
   ImportPreview,
 } from '../services/courseStudioApi';
+import { mediaApi } from '../services/api';
 
 // ─── Brand ───────────────────────────────────────────────────────────────────
 const K = {
@@ -74,6 +75,10 @@ function LessonRow({ lesson, isFirst, isLast, onUpdate, onDelete, onMove, saving
   const [draft, setDraft] = useState(lesson);
   const [tab, setTab] = useState(0);
   const [dirty, setDirty] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const theoryRef = useRef<HTMLTextAreaElement>(null);
+  const homeworkRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     setDraft(lesson);
@@ -88,6 +93,42 @@ function LessonRow({ lesson, isFirst, isLast, onUpdate, onDelete, onMove, saving
   const save = () => {
     onUpdate({ ...draft });
     setDirty(false);
+  };
+
+  const handlePasteImage = async (field: 'theory_md' | 'homework_md', e: React.ClipboardEvent<HTMLDivElement>) => {
+    // В браузерах картинка из буфера может находиться либо в items, либо в files.
+    const imageItem = Array.from(e.clipboardData.items).find(
+      (item) => item.kind === 'file' && item.type.startsWith('image/'),
+    );
+    const file = imageItem?.getAsFile() ?? Array.from(e.clipboardData.files).find(
+      (candidate) => candidate.type.startsWith('image/'),
+    );
+    if (!file) return;
+
+    e.preventDefault();
+    const textarea = field === 'theory_md' ? theoryRef.current : homeworkRef.current;
+    const start = textarea?.selectionStart ?? (draft[field] || '').length;
+    const end = textarea?.selectionEnd ?? start;
+    setUploadError('');
+    setUploadingImage(true);
+    try {
+      const result = await mediaApi.uploadImage(file);
+      const imageMarkdown = `![${file.name}](${result.url})\n`;
+      setDraft((current) => ({
+        ...current,
+        [field]: `${(current[field] || '').slice(0, start)}${imageMarkdown}${(current[field] || '').slice(end)}`,
+      }));
+      setDirty(true);
+      requestAnimationFrame(() => {
+        const nextTextarea = field === 'theory_md' ? theoryRef.current : homeworkRef.current;
+        nextTextarea?.focus();
+        nextTextarea?.setSelectionRange(start + imageMarkdown.length, start + imageMarkdown.length);
+      });
+    } catch (error: any) {
+      setUploadError(error?.response?.data?.detail || 'Не удалось загрузить изображение');
+    } finally {
+      setUploadingImage(false);
+    }
   };
 
   return (
@@ -171,6 +212,8 @@ function LessonRow({ lesson, isFirst, isLast, onUpdate, onDelete, onMove, saving
               placeholder="Markdown-текст лекционного материала…"
               value={draft.theory_md || ''}
               onChange={(e) => change('theory_md', e.target.value)}
+              inputRef={theoryRef}
+              onPaste={(e) => handlePasteImage('theory_md', e)}
               fullWidth
               sx={{ ...textFieldSx, '& textarea': { fontFamily: K.mono, fontSize: 12, lineHeight: 1.6 } }}
             />
@@ -183,10 +226,15 @@ function LessonRow({ lesson, isFirst, isLast, onUpdate, onDelete, onMove, saving
               placeholder="Markdown-текст домашнего задания…"
               value={draft.homework_md || ''}
               onChange={(e) => change('homework_md', e.target.value)}
+              inputRef={homeworkRef}
+              onPaste={(e) => handlePasteImage('homework_md', e)}
               fullWidth
               sx={{ ...textFieldSx, '& textarea': { fontFamily: K.mono, fontSize: 12, lineHeight: 1.6 } }}
             />
           )}
+
+          {uploadingImage && <Typography sx={{ fontSize: 11, color: K.textDim }}>Загрузка изображения…</Typography>}
+          {uploadError && <Alert severity="error" sx={{ py: 0 }}>{uploadError}</Alert>}
 
           <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
             <Button

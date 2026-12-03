@@ -388,13 +388,20 @@ export const codelabStudioApi = {
     const form = new FormData();
     form.append('package', packageFile);
     assetFiles.forEach((file) => form.append('assets', file));
-    return api.post(`${B}/courses/${courseId}/import-package/preview`, form).then((r) => r.data);
+    return api.post(`${B}/courses/${courseId}/import-package/preview`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180000,
+    }).then((r) => r.data);
   },
   importPackage: (courseId: number, packageFile: File, assetFiles: File[], publish = false): Promise<CodelabPackageImportResult> => {
     const form = new FormData();
     form.append('package', packageFile);
     assetFiles.forEach((file) => form.append('assets', file));
-    return api.post(`${B}/courses/${courseId}/import-package`, form, { params: { publish } }).then((r) => r.data);
+    return api.post(`${B}/courses/${courseId}/import-package`, form, {
+      params: { publish },
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180000,
+    }).then((r) => r.data);
   },
 
   listSubmissions: (courseId: number): Promise<CodelabSubmissionReview[]> =>

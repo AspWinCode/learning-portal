@@ -1096,6 +1096,14 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
                 event.target.value = '';
               }} />
             </Button>
+            <Button component="label" variant="text" disabled={packageImportLoading}>
+              Выбрать папку ассетов
+              <input hidden type="file" multiple accept=".png,.jpg,.jpeg,.gif,.webp" {...({ webkitdirectory: '', directory: '' } as any)} onChange={(event) => {
+                setPackageAssets(Array.from(event.target.files || []).filter((file) => /\.(png|jpe?g|gif|webp)$/i.test(file.name)));
+                setPackagePreview(null);
+                event.target.value = '';
+              }} />
+            </Button>
             {packagePreview && (
               <Alert severity={packagePreview.valid ? 'success' : 'error'}>
                 <Typography variant="subtitle2">{packagePreview.valid ? 'Пакет готов к импорту' : 'Пакет требует исправлений'}</Typography>

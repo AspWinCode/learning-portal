@@ -1120,23 +1120,11 @@ async def get_student_program_options(
     # RBAC
     _ensure_student_read_access(db, current_user, student)
 
-    from app.models import StudentProgram, GroupProgram, GroupStudent, Program
-
-    program_ids = set()
-    direct = db.query(StudentProgram.program_id).filter(
-        StudentProgram.student_id == student_id,
-        StudentProgram.status == StudentProgramLinkStatus.ACTIVE,
-    ).all()
-    for (pid,) in direct:
-        if pid:
-            program_ids.add(pid)
-
-    group_pids = db.query(GroupProgram.program_id).join(GroupStudent, GroupStudent.group_id == GroupProgram.group_id).filter(
-        GroupStudent.student_id == student_id
-    ).all()
-    for (pid,) in group_pids:
-        if pid:
-            program_ids.add(pid)
+    program_ids = {
+        program.id
+        for program in student.programs
+        if program and program.status == ProgramStatus.ACTIVE
+    }
 
     if not program_ids:
         return []

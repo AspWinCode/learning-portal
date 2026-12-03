@@ -940,13 +940,12 @@ const StudentsPage: React.FC = () => {
     if (direct.length) {
       return direct.map((p) => `${p.name} (v${p.version})`).join(', ');
     }
-    const g = getStudentGroup(student);
-    const gp = (g?.programs || []).filter((p) => p.status === 'active');
-    if (gp.length) {
-      return gp.map((p) => `${p.name} (v${p.version})`).join(', ') + ' (из группы)';
-    }
     return '—';
   };
+
+  const editingStudentIsGroup = Boolean(
+    editingStudent && getStudentGroup(editingStudent)?.lesson_format !== 'individual' && getStudentGroup(editingStudent),
+  );
 
   const handleAddProgramToStudent = async (studentId: number, programId: number) => {
     try {
@@ -987,12 +986,18 @@ const StudentsPage: React.FC = () => {
   const isIndividualStudent = (student: Student): boolean =>
     isInIndividualGroup(student) || individualFormatStudentIds.has(student.id);
 
+  // Для сводной карточки «Не в группе» индивидуальные и грантовые ученики
+  // считаются отдельными от обычного группового набора, даже если технически
+  // у них есть привязка к специальной группе.
+  const isOutsideRegularGroup = (student: Student): boolean =>
+    student.status === 'archived' || student.in_group === false || isIndividualStudent(student) || grantStudentIds.has(student.id);
+
   const filteredStudents = useMemo(() => {
     let list = students;
     if (typeFilter === 'grant') list = list.filter((s) => grantStudentIds.has(s.id));
     else if (typeFilter === 'individual') list = list.filter((s) => isIndividualStudent(s));
     else if (typeFilter === 'paid') list = list.filter((s) => !grantStudentIds.has(s.id) && !isIndividualStudent(s));
-    if (quickFilterNoGroup) list = list.filter((s) => s.in_group === false);
+    if (quickFilterNoGroup) list = list.filter(isOutsideRegularGroup);
     if (quickFilterFromLead) list = list.filter((s) => !!s.from_lead_id);
     if (groupFilter !== '') {
       list = list.filter((s) => getStudentGroup(s)?.id === groupFilter);
@@ -1018,7 +1023,7 @@ const StudentsPage: React.FC = () => {
   const studentsMetrics = useMemo(() => {
     const active = students.filter((s) => s.status === 'active').length;
     const archived = students.filter((s) => s.status === 'archived').length;
-    const notInGroup = students.filter((s) => s.in_group === false).length;
+    const notInGroup = students.filter(isOutsideRegularGroup).length;
     const fromLeads = students.filter((s) => !!s.from_lead_id).length;
     const individual = students.filter((s) => isIndividualStudent(s)).length;
     const onGrant = students.filter((s) => grantStudentIds.has(s.id)).length;
@@ -1285,7 +1290,7 @@ const StudentsPage: React.FC = () => {
           <Grid container spacing={1} sx={{ mb: 2 }}>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Typography variant="body2" color="text.secondary">Активные</Typography><Typography variant="h6">{studentsMetrics.active}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer' }}><Typography variant="body2" color="text.secondary">Архив</Typography><Typography variant="h6">{studentsMetrics.archived}</Typography></Paper></Grid>
-            <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: quickFilterNoGroup ? 'action.selected' : undefined }} onClick={() => setQuickFilterNoGroup((v) => !v)}><Typography variant="body2" color="text.secondary">Не в группе</Typography><Typography variant="h6">{studentsMetrics.notInGroup}</Typography></Paper></Grid>
+            <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: quickFilterNoGroup ? 'action.selected' : undefined }} onClick={() => setQuickFilterNoGroup((v) => { const next = !v; if (next) setStatusFilter('all'); return next; })}><Typography variant="body2" color="text.secondary">Не в группе</Typography><Typography variant="h6">{studentsMetrics.notInGroup}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: quickFilterFromLead ? 'action.selected' : undefined }} onClick={() => setQuickFilterFromLead((v) => !v)}><Typography variant="body2" color="text.secondary">Из лидов</Typography><Typography variant="h6">{studentsMetrics.fromLeads}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Typography variant="body2" color="text.secondary">Индивидуальные</Typography><Typography variant="h6">{studentsMetrics.individual}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Typography variant="body2" color="text.secondary">По гранту</Typography><Typography variant="h6">{studentsMetrics.onGrant}</Typography></Paper></Grid>
@@ -1346,7 +1351,7 @@ const StudentsPage: React.FC = () => {
                 ))}
               </Select>
             </FormControl>
-            <FormControlLabel control={<Checkbox checked={quickFilterNoGroup} onChange={(e) => setQuickFilterNoGroup(e.target.checked)} />} label="Только без группы" />
+            <FormControlLabel control={<Checkbox checked={quickFilterNoGroup} onChange={(e) => { const checked = e.target.checked; setQuickFilterNoGroup(checked); if (checked) setStatusFilter('all'); }} />} label="Только без группы" />
             <FormControlLabel control={<Checkbox checked={quickFilterFromLead} onChange={(e) => setQuickFilterFromLead(e.target.checked)} />} label="Только из лидов" />
             <Button size="small" onClick={() => { setQuickFilterNoGroup(false); setQuickFilterFromLead(false); setGroupFilter(''); setTrainerFilter(''); setProgramFilter(''); setStatusFilter('all'); setTypeFilter(''); setSearchQuery(''); }}>Сбросить фильтры</Button>
           </FilterPanel>
@@ -2240,7 +2245,7 @@ const StudentsPage: React.FC = () => {
                   key={p.id}
                   size="small"
                   label={`${p.name} (v${p.version})`}
-                  onDelete={() => {
+                  onDelete={editingStudentIsGroup ? undefined : () => {
                     if (editingStudent) {
                       handleRemoveProgramFromStudent(editingStudent.id, p.id);
                     }
@@ -2248,7 +2253,7 @@ const StudentsPage: React.FC = () => {
                 />
               ))}
           </Stack>
-          <FormControl size="small" fullWidth sx={{ mt: 0 }}>
+          {!editingStudentIsGroup && <FormControl size="small" fullWidth sx={{ mt: 0 }}>
             <InputLabel>Добавить программу</InputLabel>
             <Select
               value=""
@@ -2277,7 +2282,7 @@ const StudentsPage: React.FC = () => {
                   </MenuItem>
                 ))}
             </Select>
-          </FormControl>
+          </FormControl>}
           {canAssignAbonement && (
             <FormControl fullWidth sx={{ mt: 2 }}>
               <InputLabel>Абонемент</InputLabel>

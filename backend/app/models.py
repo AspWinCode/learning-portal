@@ -300,10 +300,35 @@ class Student(Base):
     def programs(self):
         """╨б╨┐╨╕╤Б╨╛╨║╨░╨║╤В╨╕╨▓╨╜╤Л╤Е╨┐╤А╨╛╨│╤А╨░╨╝╨╝╤Г╤З╨╡╨╜╨╕╨║╨░╨╜╨░╨╖╨╜╨░╤З╨╡╨╜╨╕╤П╤Б╨╛"""
         from app.models import StudentProgramLinkStatus
-        return [
+        direct_programs = [
             sp.program for sp in self.student_programs
             if getattr(sp, "status", StudentProgramLinkStatus.ACTIVE) == StudentProgramLinkStatus.ACTIVE
         ]
+        # Открытые курсы Codelab являются источником программ для групповых
+        # учеников. Индивидуальные ученики продолжают использовать ручные
+        # назначения StudentProgram.
+        is_group_student = self.format_type != "individual" and any(
+            getattr(gs, "left_at", None) is None
+            and getattr(getattr(gs, "group", None), "lesson_format", "group") != "individual"
+            for gs in self.group_students
+        )
+        programs = [] if is_group_student else direct_programs
+        if is_group_student:
+            known_ids = {program.id for program in programs if program is not None}
+            for access in self.course_access:
+                item = getattr(access, "catalog_item", None)
+                program = getattr(item, "program", None)
+                if (
+                    getattr(access, "status", None) == "active"
+                    and getattr(item, "code", "").startswith("codelab-")
+                    and getattr(item, "is_active", False)
+                    and program is not None
+                    and getattr(program, "status", ProgramStatus.ACTIVE) == ProgramStatus.ACTIVE
+                    and program.id not in known_ids
+                ):
+                    programs.append(program)
+                    known_ids.add(program.id)
+        return programs
 
     credential = relationship("StudentCredential", back_populates="student", uselist=False, cascade="all, delete-orphan")
     course_access = relationship("StudentCourseAccess", back_populates="student", cascade="all, delete-orphan")
@@ -359,12 +384,15 @@ class CourseCatalogItem(Base):
     kind = Column(SQLEnum(CourseCatalogItemKind, name="coursecatalogitemkind", values_callable=lambda e: [i.value for i in e]), nullable=False, default=CourseCatalogItemKind.EXTERNAL)
     external_url = Column(String(512), nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)
+    # Для Codelab курс автоматически связывается с программой LMS при публикации.
+    program_id = Column(Integer, ForeignKey("programs.id", ondelete="SET NULL"), nullable=True, index=True)
     sort_order = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
     access_grants = relationship("StudentCourseAccess", back_populates="catalog_item", cascade="all, delete-orphan")
     progress_records = relationship("StudentCourseProgress", back_populates="catalog_item", cascade="all, delete-orphan")
+    program = relationship("Program", foreign_keys=[program_id])
 
 
 class StudentCourseAccessStatus(str, enum.Enum):
@@ -2144,7 +2172,12 @@ class Program(Base):
     name = Column(String, nullable=False)
     version = Column(Integer, default=1)
     parent_program_id = Column(Integer, ForeignKey("programs.id"), nullable=True)
-    status = Column(_ProgramStatusType(), default=ProgramStatus.ACTIVE)
+    # В PostgreSQL programs.status создан как native enum programstatus.
+    # SQLEnum сохраняет корректный тип при создании программ из Codelab.
+    status = Column(
+        SQLEnum(ProgramStatus, name="programstatus", values_callable=_enum_values),
+        default=ProgramStatus.ACTIVE,
+    )
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 

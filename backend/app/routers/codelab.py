@@ -13,6 +13,8 @@ from app.database import get_db
 from app.models import (
     CourseCatalogItem,
     CourseCatalogItemKind,
+    Program,
+    ProgramStatus,
     ActionLog,
     Group,
     GroupStudent,
@@ -44,6 +46,25 @@ from app.services.kodex_sso import SSO_KODEX_SHARED_SECRET
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+def _program_for_published_course(db: Session, title: str) -> Program:
+    """Find or create the LMS program represented by a published Codelab course."""
+    normalized_title = " ".join((title or "").strip().lower().split())
+    program = next(
+        (
+            p
+            for p in db.query(Program).filter(Program.status == ProgramStatus.ACTIVE).all()
+            if " ".join((p.name or "").strip().lower().split()) == normalized_title
+        ),
+        None,
+    )
+    if program:
+        return program
+    program = Program(name=title.strip(), version=1, status=ProgramStatus.ACTIVE)
+    db.add(program)
+    db.flush()
+    return program
 
 
 def codelab_course_code(course_id: int) -> str:
@@ -251,7 +272,7 @@ async def codelab_course_webhook(request: Request, db: Session = Depends(get_db)
             item.external_url = external_url
             item.is_active = True
         else:
-            db.add(CourseCatalogItem(
+            item = CourseCatalogItem(
                 code=code,
                 name=c.title,
                 description=c.description,
@@ -259,7 +280,11 @@ async def codelab_course_webhook(request: Request, db: Session = Depends(get_db)
                 external_url=external_url,
                 is_active=True,
                 sort_order=100,
-            ))
+            )
+            db.add(item)
+            db.flush()
+        if item.program_id is None:
+            item.program = _program_for_published_course(db, c.title)
         db.commit()
     elif payload.event in ("unpublished", "deleted"):
         if item:

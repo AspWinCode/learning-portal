@@ -1393,12 +1393,9 @@ const StudentsPage: React.FC = () => {
                   const isIndividual = isIndividualStudent(student);
                   const onGrant = grantStudentIds.has(student.id);
                   const activePrograms = (student.programs || []).filter((p) => p.status === 'active');
-                  const groupPrograms = studentGroup ? (studentGroup.programs || []).filter((p: { status: string }) => p.status === 'active') : [];
                   const programLabel = activePrograms.length > 0
-                    ? `${activePrograms[0].name} (v${activePrograms[0].version})${activePrograms.length > 1 ? ` +${activePrograms.length - 1}` : ''}`
-                    : groupPrograms.length > 0
-                      ? `${groupPrograms[0].name} (из группы)${groupPrograms.length > 1 ? ` +${groupPrograms.length - 1}` : ''}`
-                      : '—';
+                    ? activePrograms.map((program) => `${program.name} (v${program.version})`).join(', ')
+                    : '—';
                   return (
                     <TableRow
                       key={student.id}

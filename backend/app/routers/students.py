@@ -1479,6 +1479,13 @@ async def list_student_accounts(
     auth.ensure_permission(current_user, "student_accounts.access")
     _ensure_student_read_access(db, current_user, student)
     accounts = db.query(StudentAccount).filter(StudentAccount.student_id == student_id).order_by(StudentAccount.created_at).all()
+    from app.services.student_account_finance import reconcile_student_account_balance
+
+    changed = any(reconcile_student_account_balance(db, account) for account in accounts)
+    if changed:
+        db.commit()
+        for account in accounts:
+            db.refresh(account)
     return accounts
 
 

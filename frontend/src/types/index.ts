@@ -382,6 +382,7 @@ export interface StudentAccountTransaction {
   note?: string | null;
   lesson_attendance_id?: number | null;
   created_at: string;
+  operation_date: string;
 }
 
 export interface StudentAccount {

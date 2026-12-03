@@ -2325,6 +2325,7 @@ async def close_by_fact_confirm(
             kind=StudentAccountTransactionKind.PAYMENT,
             note=f"Закрытие по факту: {attended} занятий за период {period_start}–{period_end}",
             payment_format=payment_format,
+            created_at=datetime.combine(date.today(), dt_time.min),
         ))
         account.balance += amount
     for a in db.query(AbsenceFollowUp).filter(AbsenceFollowUp.student_id == student_id).all():

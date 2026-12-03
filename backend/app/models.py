@@ -596,6 +596,21 @@ class StudentAccountTransaction(Base):
     account = relationship("StudentAccount", back_populates="transactions")
     finance_account = relationship("FinanceAccount", foreign_keys=[finance_account_id])
     finance_transaction = relationship("FinanceTransaction", foreign_keys=[finance_transaction_id])
+    lesson_attendance = relationship("LessonAttendance", foreign_keys=[lesson_attendance_id], viewonly=True)
+
+    @property
+    def operation_date(self):
+        """Дата, которую нужно показывать в карточке ученика.
+
+        Списание относится к дате занятия, а не к моменту, когда его провели.
+        Для оплаты created_at уже хранит дату операции из журнала.
+        """
+        if self.kind in {
+            StudentAccountTransactionKind.LESSON_DEDUCTION,
+            StudentAccountTransactionKind.EXTRA_LESSON_DEDUCTION,
+        } and self.lesson_attendance is not None:
+            return self.lesson_attendance.lesson_date
+        return self.created_at.date() if self.created_at is not None else None
 
 
 class Abonement(Base):

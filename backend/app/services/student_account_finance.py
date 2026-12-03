@@ -5,12 +5,34 @@
 """
 
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models import Student, StudentAccount
+from app.models import Student, StudentAccount, StudentAccountTransaction
 
 
 DEFAULT_STUDENT_ACCOUNT_NAME = "Основной"
+
+
+def reconcile_student_account_balance(db: Session, account: StudentAccount) -> bool:
+    """Restore the stored balance from the complete transaction ledger.
+
+    ``balance`` is a cache, while transactions are the source of truth.  This
+    also repairs accounts created before a historical payment/deduction was
+    included in the running balance.
+    """
+    ledger_balance = db.query(
+        func.coalesce(func.sum(StudentAccountTransaction.amount), 0.0)
+    ).filter(
+        StudentAccountTransaction.account_id == account.id,
+    ).scalar()
+    expected = round(float(ledger_balance or 0.0), 2)
+    current = round(float(account.balance or 0.0), 2)
+    if current == expected:
+        return False
+    account.balance = expected
+    db.flush()
+    return True
 
 
 def create_student_account(

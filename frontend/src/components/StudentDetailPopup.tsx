@@ -1272,7 +1272,7 @@ const StudentDetailPopup: React.FC<StudentDetailPopupProps> = ({ open, onClose, 
                                   <TableBody>
                                     {transactions.map((tx) => (
                                       <TableRow key={tx.id}>
-                                        <TableCell>{formatDate(tx.created_at)}</TableCell>
+                                        <TableCell>{formatDate(tx.operation_date)}</TableCell>
                                         <TableCell>
                                           <Chip size="small"
                                             label={tx.kind === 'payment' ? 'Оплата' : 'Списание'}

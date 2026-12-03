@@ -2,7 +2,7 @@ import hashlib
 import json
 import logging
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -640,6 +640,10 @@ def do_tochka_import_and_apply(
                     db.flush()
 
                 note = f"Оплата из банка, плательщик: {payer_name}, дата: {tx_date}"
+                try:
+                    pay_date = date.fromisoformat(tx_date[:10]) if tx_date else date.today()
+                except (ValueError, TypeError):
+                    pay_date = date.today()
                 db.add(
                     StudentAccountTransaction(
                         account_id=account.id,
@@ -647,6 +651,7 @@ def do_tochka_import_and_apply(
                         kind=StudentAccountTransactionKind.PAYMENT,
                         note=note,
                         payment_format=resolve_payment_format(student),
+                        created_at=datetime.combine(pay_date, time.min, tzinfo=timezone.utc),
                     )
                 )
                 account.balance += amount
@@ -660,11 +665,6 @@ def do_tochka_import_and_apply(
                         student_account_id=account.id,
                     )
                 )
-
-                try:
-                    pay_date = date.fromisoformat(tx_date[:10]) if tx_date else date.today()
-                except (ValueError, TypeError):
-                    pay_date = date.today()
 
                 update_card_payment_dates(db, chosen_student_id, pay_date)
 

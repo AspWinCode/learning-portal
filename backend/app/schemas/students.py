@@ -160,6 +160,7 @@ class StudentAccountTransactionResponse(BaseModel):
     note: Optional[str] = None
     lesson_attendance_id: Optional[int] = None
     created_at: datetime
+    operation_date: date
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -198,6 +199,10 @@ class StudentAccountDeductRequest(BaseModel):
     amount: float = Field(..., gt=0)
     note: Optional[str] = None
     lesson_attendance_id: Optional[int] = None
+
+
+class StudentAccountTransactionUpdate(BaseModel):
+    amount: float = Field(..., gt=0)
 
 
 class StudentActivityLogResponse(BaseModel):

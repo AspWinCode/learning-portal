@@ -28,12 +28,14 @@ from app.models import (
 )
 from app.routers.action_log import log_action
 from app.services.student_account_payment import resolve_payment_format
+from app.services.student_account_finance import reconcile_student_account_balance
 from app.schemas.students import (
     StudentAccountDeductRequest,
     StudentAccountDiscountRecalculateRequest,
     StudentAccountPaymentRequest,
     StudentAccountResponse,
     StudentAccountTransactionResponse,
+    StudentAccountTransactionUpdate,
     StudentAccountUpdate,
 )
 from app.services.student_activity import log_student_activity
@@ -165,6 +167,7 @@ def _get_account_and_check(db: Session, account_id: int, current_user: User) -> 
         raise HTTPException(status_code=404, detail="Счет не найден")
     if not _can_access_student(db, current_user, account.student_id):
         raise HTTPException(status_code=403, detail="Not enough permissions")
+    reconcile_student_account_balance(db, account)
     return account
 
 
@@ -185,6 +188,9 @@ async def get_student_account(
         raise HTTPException(status_code=404, detail="Счет не найден")
     if not _can_access_student(db, current_user, account.student_id):
         raise HTTPException(status_code=403, detail="Not enough permissions")
+    if reconcile_student_account_balance(db, account):
+        db.commit()
+        db.refresh(account)
     return account
 
 
@@ -405,6 +411,51 @@ async def list_account_transactions(
         t for t in account.transactions
         if t.created_at is not None and t.created_at.date() >= HISTORY_VISIBLE_FROM
     ]
+
+
+@router.patch("/{account_id}/transactions/{transaction_id}", response_model=StudentAccountResponse)
+async def update_account_transaction(
+    account_id: int,
+    transaction_id: int,
+    payload: StudentAccountTransactionUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(auth.require_permission("student_accounts.manage")),
+):
+    """Correct a lesson deduction without recreating the historical operation."""
+    account = _get_account_and_check(db, account_id, current_user)
+    tx = (
+        db.query(StudentAccountTransaction)
+        .filter(
+            StudentAccountTransaction.id == transaction_id,
+            StudentAccountTransaction.account_id == account_id,
+        )
+        .first()
+    )
+    if not tx:
+        raise HTTPException(status_code=404, detail="Операция не найдена")
+    if tx.kind not in {
+        StudentAccountTransactionKind.LESSON_DEDUCTION,
+        StudentAccountTransactionKind.EXTRA_LESSON_DEDUCTION,
+    }:
+        raise HTTPException(status_code=400, detail="Изменять можно только списания за занятия")
+
+    old_amount = float(tx.amount or 0.0)
+    new_amount = -round(float(payload.amount), 2)
+    with db_transaction(db):
+        tx.amount = new_amount
+        account.balance += new_amount - old_amount
+        reconcile_student_account_balance(db, account)
+
+    db.refresh(account)
+    log_action(
+        db,
+        current_user.id,
+        "student_account_transaction_update",
+        "student_account",
+        account_id,
+        {"transaction_id": transaction_id, "old_amount": old_amount, "new_amount": new_amount},
+    )
+    return account
 
 
 @router.delete("/{account_id}/transactions/{transaction_id}", response_model=StudentAccountResponse)

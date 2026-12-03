@@ -594,6 +594,7 @@ async def close_by_fact_confirm(
                 kind=StudentAccountTransactionKind.PAYMENT,
                 note=f"Закрытие по факту: {attended} занятий за период {period_start}–{period_end}",
                 payment_format=payment_format,
+                created_at=datetime.combine(date.today(), datetime.min.time()),
             )
         )
         account.balance += amount

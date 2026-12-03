@@ -6,7 +6,7 @@
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time, timezone
 
 from sqlalchemy.orm import Session
 
@@ -77,6 +77,7 @@ def add_payment_to_student_account(
         note=(note or "")[:512] if note else None,
         finance_transaction_id=finance_transaction_id,
         payment_format=resolve_payment_format(student),
+        created_at=datetime.combine(payment_date, time.min, tzinfo=timezone.utc),
     )
     db.add(transaction)
     account.balance += amount

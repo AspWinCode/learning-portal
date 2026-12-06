@@ -5039,6 +5039,8 @@ LEGO_STUDENT_ARCHIVED = "archived"
 LEGO_LESSON_PLANNED = "planned"
 LEGO_LESSON_COMPLETED = "completed"
 LEGO_LESSON_CANCELLED = "cancelled"
+LEGO_LESSON_REGULAR = "regular"
+LEGO_LESSON_MAKEUP = "makeup"
 LEGO_PERIOD_MONTHLY = "monthly"
 LEGO_TARGET_CODE = "leninets"
 
@@ -5113,6 +5115,7 @@ class LegoLesson(Base):
     end_time = Column(Time, nullable=True)
     trainer_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     status = Column(String(16), nullable=False, default=LEGO_LESSON_PLANNED, index=True)
+    lesson_type = Column(String(16), nullable=False, default=LEGO_LESSON_REGULAR, server_default=LEGO_LESSON_REGULAR, index=True)
     comment = Column(Text, nullable=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

@@ -18,7 +18,9 @@ from app import auth
 from app.database import get_db
 from app.models import (
     LEGO_LESSON_CANCELLED,
+    LEGO_LESSON_MAKEUP,
     LEGO_LESSON_PLANNED,
+    LEGO_LESSON_REGULAR,
     FinanceTarget,
     LegoBranch,
     LegoEvent,
@@ -165,6 +167,8 @@ class LegoLessonIn(BaseModel):
     start_time: Optional[time] = None
     end_time: Optional[time] = None
     comment: Optional[str] = None
+    lesson_type: str = Field(LEGO_LESSON_REGULAR, pattern=r"^(regular|makeup)$")
+    student_ids: List[int] = Field(default_factory=list)
 
 
 class LegoBranchIn(BaseModel):
@@ -910,6 +914,7 @@ def _lesson_out(db: Session, lesson: LegoLesson) -> dict:
         "end_time": lesson.end_time.isoformat() if lesson.end_time else None,
         "trainer_id": lesson.trainer_id,
         "status": lesson.status,
+        "lesson_type": lesson.lesson_type,
         "comment": lesson.comment,
         "students_count": len(lego_service.roster_for_lesson(db, lesson)),
     }
@@ -948,6 +953,21 @@ def create_lesson(
     group = _get_group(db, payload.group_id)
     if not lego_service.can_see_group(current_user, group):
         raise HTTPException(status_code=403, detail="Группа не назначена вам")
+    selected_ids = set(payload.student_ids)
+    if payload.lesson_type == LEGO_LESSON_MAKEUP:
+        if not selected_ids:
+            raise HTTPException(status_code=400, detail="Для отработки выберите хотя бы одного ребёнка")
+        group_student_ids = {
+            student_id
+            for (student_id,) in db.query(LegoGroupStudent.lego_student_id)
+            .filter(
+                LegoGroupStudent.lego_group_id == group.id,
+                LegoGroupStudent.left_at.is_(None),
+            )
+            .all()
+        }
+        if not selected_ids.issubset(group_student_ids):
+            raise HTTPException(status_code=400, detail="В отработку можно добавить только детей этой группы")
     lesson = LegoLesson(
         group_id=group.id,
         lesson_date=payload.lesson_date,
@@ -955,10 +975,15 @@ def create_lesson(
         end_time=payload.end_time,
         trainer_id=group.trainer_id,
         status=LEGO_LESSON_PLANNED,
+        lesson_type=payload.lesson_type,
         comment=payload.comment,
         created_by=current_user.id,
     )
     db.add(lesson)
+    db.flush()
+    if payload.lesson_type == LEGO_LESSON_MAKEUP:
+        for student_id in sorted(selected_ids):
+            db.add(LegoAttendance(lesson_id=lesson.id, student_id=student_id, attended=False))
     db.commit()
     db.refresh(lesson)
     log_action(db, current_user.id, "lego_lesson_create", "lego_lesson", lesson.id, {"group_id": group.id, "lesson_date": payload.lesson_date})

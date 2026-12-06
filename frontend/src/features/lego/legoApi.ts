@@ -70,6 +70,7 @@ export interface LegoLesson {
   end_time: string | null;
   trainer_id: number | null;
   status: 'planned' | 'completed' | 'cancelled';
+  lesson_type: 'regular' | 'makeup';
   comment: string | null;
   students_count: number;
 }
@@ -171,7 +172,7 @@ export const leaveGroup = (groupId: number, studentId: number): Promise<unknown>
 export const listLessons = (params?: { date_from?: string; date_to?: string; group_id?: number }): Promise<LegoLesson[]> =>
   api.get(`${BASE}/lessons`, { params }).then((r) => r.data);
 
-export const createLesson = (payload: { group_id: number; lesson_date: string; start_time?: string | null; end_time?: string | null; comment?: string | null }): Promise<LegoLesson> =>
+export const createLesson = (payload: { group_id: number; lesson_date: string; start_time?: string | null; end_time?: string | null; comment?: string | null; lesson_type?: 'regular' | 'makeup'; student_ids?: number[] }): Promise<LegoLesson> =>
   api.post(`${BASE}/lessons`, payload).then((r) => r.data);
 
 export const getLesson = (id: number): Promise<LegoLessonDetail> => api.get(`${BASE}/lessons/${id}`).then((r) => r.data);

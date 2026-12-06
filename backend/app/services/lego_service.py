@@ -314,6 +314,14 @@ def register_event_payment(
 
 def roster_for_lesson(db: Session, lesson: LegoLesson) -> List[LegoStudent]:
     """Состав группы на дату занятия: активные участники, вступившие до даты и не выбывшие к ней."""
+    if lesson.lesson_type == "makeup":
+        return (
+            db.query(LegoStudent)
+            .join(LegoAttendance, LegoAttendance.student_id == LegoStudent.id)
+            .filter(LegoAttendance.lesson_id == lesson.id)
+            .order_by(LegoStudent.full_name)
+            .all()
+        )
     rows = (
         db.query(LegoStudent)
         .join(LegoGroupStudent, LegoGroupStudent.lego_student_id == LegoStudent.id)

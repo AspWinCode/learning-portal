@@ -1941,7 +1941,7 @@ export interface OwnerWorkspaceTask {
   id: number;
   title: string;
   description?: string | null;
-  status: 'new' | 'in_progress' | 'waiting' | 'completed' | 'cancelled' | string;
+  status: 'new' | 'in_progress' | 'waiting' | 'on_review' | 'completed' | 'cancelled' | string;
   priority: 'low' | 'medium' | 'high' | 'critical' | string;
   deadline_at?: string | null;
   start_at?: string | null;

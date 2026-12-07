@@ -3253,7 +3253,7 @@ def _owner_workspace_tasks_filtered_query(
             OwnerWorkspaceTask.status.notin_(["completed", "cancelled"]),
         )
     if active_only:
-        q = q.filter(OwnerWorkspaceTask.status.in_(["new", "in_progress", "waiting"]))
+        q = q.filter(OwnerWorkspaceTask.status.in_(["new", "in_progress", "waiting", "on_review"]))
     if search:
         like = f"%{search.strip()}%"
         q = q.filter(

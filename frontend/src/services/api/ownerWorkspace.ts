@@ -658,7 +658,7 @@ export const ownerWorkspaceApi = {
     payload: {
       title?: string;
       description?: string | null;
-      status?: 'new' | 'in_progress' | 'waiting' | 'completed' | 'cancelled';
+      status?: 'new' | 'in_progress' | 'waiting' | 'on_review' | 'completed' | 'cancelled';
       priority?: 'low' | 'medium' | 'high' | 'critical';
       deadline_at?: string | null;
       start_at?: string | null;
@@ -748,7 +748,7 @@ export const ownerWorkspaceApi = {
   },
   bulkUpdateTasks: async (payload: {
     task_ids: number[];
-    status?: 'new' | 'in_progress' | 'waiting' | 'completed' | 'cancelled';
+      status?: 'new' | 'in_progress' | 'waiting' | 'on_review' | 'completed' | 'cancelled';
     assignee_id?: number | null;
     priority?: 'low' | 'medium' | 'high' | 'critical';
     deadline_at?: string | null;

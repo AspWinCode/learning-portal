@@ -232,7 +232,7 @@ const MobileHomePage: React.FC = () => {
                   <Button
                     variant="contained"
                     size="small"
-                    onClick={() => navigate(module.route)}
+                    onClick={() => navigate(`${module.route}?pwa=1`)}
                     sx={{ flexShrink: 0, minWidth: 92 }}
                   >
                     Открыть

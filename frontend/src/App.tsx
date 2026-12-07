@@ -148,7 +148,14 @@ const DefaultRedirect: React.FC = () => {
   const isStandalonePwa =
     typeof window !== 'undefined' &&
     (window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone === true);
-  const isPwaLaunch = isStandalonePwa || new URLSearchParams(location.search).get('pwa') === '1';
+  const hasStoredPwaMode = (() => {
+    try {
+      return sessionStorage.getItem('pwa_mode') === '1';
+    } catch {
+      return false;
+    }
+  })();
+  const isPwaLaunch = isStandalonePwa || hasStoredPwaMode || new URLSearchParams(location.search).get('pwa') === '1';
   if (isPwaLaunch) return <Navigate to="/mobile?pwa=1" replace />;
   const effectiveRole = getEffectiveRole(user);
   if (effectiveRole === 'guest') return <Navigate to="/programs" replace />;

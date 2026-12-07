@@ -49,6 +49,7 @@ const moduleIcons: Record<string, React.ReactNode> = {
   payments: <Paid />,
   programs: <Book />,
   reports: <BarChart />,
+  calendar: <EventAvailable />,
 };
 
 const PWA_SETTINGS_TIMEOUT_MS = 7000;
@@ -71,6 +72,7 @@ const getFallbackModules = (user: ReturnType<typeof useAuth>['user']): PwaModule
     { key: 'tasks', label: 'Задачи', description: 'Рабочие задачи и напоминания', route: '/mobile/tasks', required_permission: 'tasks.access' },
     { key: 'students', label: 'Ученики', description: 'Карточки и история учеников', route: '/mobile/students', required_permission: 'students.access' },
     { key: 'lessons', label: 'Уроки', description: 'Расписание и занятия', route: '/mobile/lessons', required_permission: 'lessons.access' },
+    { key: 'calendar', label: 'Календарь', description: 'Задачи, встречи и календарный план', route: '/calendar', required_permission: 'owner_workspace.access' },
     { key: 'programs', label: 'Программы', description: 'Учебные программы', route: '/mobile/programs', required_permission: 'programs.access' },
     { key: 'grades', label: 'Оценки', description: 'Оценки и прогресс', route: '/trainer-grades', required_permission: 'grades.access' },
     { key: 'leads', label: 'Лиды', description: 'Продажи и воронка', route: '/mobile/leads', required_permission: 'sales.access' },

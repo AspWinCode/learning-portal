@@ -165,6 +165,14 @@ PWA_MODULES = [
         "default_roles": ["admin", "owner", "sales"],
     },
     {
+        "key": "calendar",
+        "label": "Календарь",
+        "description": "Задачи, встречи и календарный план.",
+        "route": "/calendar",
+        "required_permission": "owner_workspace.access",
+        "default_roles": ["admin", "owner", "sales"],
+    },
+    {
         "key": "students",
         "label": "Ученики",
         "description": "Ученики и карточки обучения.",

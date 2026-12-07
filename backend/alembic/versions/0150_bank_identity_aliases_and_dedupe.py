@@ -61,24 +61,36 @@ def _canonical_date(value):
 
 
 def upgrade() -> None:
-    op.add_column("bank_transactions", sa.Column("purpose", sa.String(512), nullable=True))
+    # Some installations received these DDL changes before Alembic could write
+    # the revision (for example after a manual/partial deployment).  Keep this
+    # migration resumable so the schema can be brought to head instead of
+    # failing on DuplicateColumn/DuplicateTable.
+    inspector = sa.inspect(op.get_bind())
+    bank_columns = {column["name"] for column in inspector.get_columns("bank_transactions")}
+    if "purpose" not in bank_columns:
+        op.add_column("bank_transactions", sa.Column("purpose", sa.String(512), nullable=True))
 
-    op.create_table(
-        "bank_transaction_aliases",
-        sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column(
-            "bank_transaction_id",
-            sa.Integer(),
-            sa.ForeignKey("bank_transactions.id", ondelete="CASCADE"),
-            nullable=False,
-        ),
-        sa.Column("source", sa.String(32), nullable=False),
-        sa.Column("external_id", sa.String(256), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
-        sa.UniqueConstraint("source", "external_id", name="uq_bank_transaction_aliases_source_external"),
-    )
-    op.create_index("ix_bank_transaction_aliases_bank_transaction_id", "bank_transaction_aliases", ["bank_transaction_id"])
-    op.create_index("ix_bank_transaction_aliases_external_id", "bank_transaction_aliases", ["external_id"])
+    if not inspector.has_table("bank_transaction_aliases"):
+        op.create_table(
+            "bank_transaction_aliases",
+            sa.Column("id", sa.Integer(), primary_key=True),
+            sa.Column(
+                "bank_transaction_id",
+                sa.Integer(),
+                sa.ForeignKey("bank_transactions.id", ondelete="CASCADE"),
+                nullable=False,
+            ),
+            sa.Column("source", sa.String(32), nullable=False),
+            sa.Column("external_id", sa.String(256), nullable=False),
+            sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
+            sa.UniqueConstraint("source", "external_id", name="uq_bank_transaction_aliases_source_external"),
+        )
+
+    alias_indexes = {index["name"] for index in sa.inspect(op.get_bind()).get_indexes("bank_transaction_aliases")}
+    if "ix_bank_transaction_aliases_bank_transaction_id" not in alias_indexes:
+        op.create_index("ix_bank_transaction_aliases_bank_transaction_id", "bank_transaction_aliases", ["bank_transaction_id"])
+    if "ix_bank_transaction_aliases_external_id" not in alias_indexes:
+        op.create_index("ix_bank_transaction_aliases_external_id", "bank_transaction_aliases", ["external_id"])
 
     # Шаг 1: канонические даты. Меняем только представление даты, календарный день не
     # сдвигается, кроме случая смещения пояса, где дата и есть банковская.
@@ -137,8 +149,14 @@ def upgrade() -> None:
         ON CONFLICT (source, external_id) DO NOTHING
         """
     )
+    lego_payment_guard = (
+        "          AND NOT EXISTS (SELECT 1 FROM lego_payments lp "
+        "WHERE lp.finance_transaction_id = ft.id)\n"
+        if sa.inspect(op.get_bind()).has_table("lego_payments")
+        else ""
+    )
     op.execute(
-        """
+        f"""
         DELETE FROM finance_transactions ft
         USING bank_transactions g, _tochka_dedupe_pairs p
         WHERE g.id = p.generic_id
@@ -146,8 +164,7 @@ def upgrade() -> None:
           AND ft.bank_operation_id = g.operation_id
           AND ft.status <> 'applied'
           AND NOT EXISTS (SELECT 1 FROM student_account_transactions sat WHERE sat.finance_transaction_id = ft.id)
-          AND NOT EXISTS (SELECT 1 FROM lego_payments lp WHERE lp.finance_transaction_id = ft.id)
-        """
+{lego_payment_guard}        """
     )
     op.execute(
         """

@@ -303,7 +303,10 @@ class LeadResponse(BaseModel):
     child_full_name: Optional[str] = None
     parent_phone: Optional[str] = None
     child_phone: Optional[str] = None
-    email: Optional[EmailStr] = None
+    # Лид может содержать служебный/исторический адрес вроде *.invalid.
+    # Входные формы по-прежнему валидируют email через EmailStr, но ответ
+    # списка не должен падать целиком из-за одной старой записи в БД.
+    email: Optional[str] = None
     city: Optional[str] = None
     ip_address: Optional[str] = None
     ip_city: Optional[str] = None

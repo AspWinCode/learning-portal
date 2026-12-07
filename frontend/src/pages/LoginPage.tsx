@@ -45,7 +45,12 @@ const LoginPage: React.FC = () => {
   const { login, loginAsGuest } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: Location })?.from?.pathname || '/';
+  const fromLocation = (location.state as {
+    from?: { pathname?: string; search?: string; hash?: string };
+  })?.from;
+  const from = fromLocation?.pathname
+    ? `${fromLocation.pathname}${fromLocation.search || ''}${fromLocation.hash || ''}`
+    : '/';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

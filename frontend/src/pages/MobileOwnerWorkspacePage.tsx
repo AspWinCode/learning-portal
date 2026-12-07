@@ -44,7 +44,28 @@ const MobileOwnerWorkspacePage: React.FC = () => {
   const projectsQuery = useQuery({ queryKey: ['mobile-ow-projects', projectStatus], queryFn: () => ownerWorkspaceApi.listProjects(projectStatus ? { status_filter: projectStatus } : {}) });
   const tasksQuery = useQuery({
     queryKey: ['mobile-ow-tasks', taskStatus, taskProjectId, taskOffset],
-    queryFn: () => ownerWorkspaceApi.listTasks({ limit: TASK_PAGE_SIZE, offset: taskOffset, sort_by: 'deadline_at', sort_dir: 'asc', ...(taskProjectId ? { project_id: taskProjectId } : {}), ...(taskStatus && taskStatus !== ACTIVE_TASK_FILTER ? { status_filter: taskStatus } : {}), ...(taskStatus === ACTIVE_TASK_FILTER ? { active_only: true } : {}) }),
+    queryFn: async () => {
+      const baseParams = { project_id: taskProjectId, sort_by: 'deadline_at' as const, sort_dir: 'asc' as const };
+      if (!taskStatus) {
+        return ownerWorkspaceApi.listTasks({ ...baseParams, limit: TASK_PAGE_SIZE, offset: taskOffset });
+      }
+
+      // Some production deployments returned an empty response for status_filter
+      // even though the same tasks were present in the unfiltered response.
+      // The mobile view therefore filters the bounded full list locally for
+      // status tabs; this keeps the PWA usable while preserving API filtering
+      // for the unfiltered/paginated view.
+      const fullPage = await ownerWorkspaceApi.listTasks({ ...baseParams, limit: 500, offset: 0 });
+      const matches = fullPage.items.filter((task) => taskStatus === ACTIVE_TASK_FILTER
+        ? ['new', 'in_progress', 'waiting', 'on_review'].includes(task.status)
+        : task.status === taskStatus);
+      return {
+        items: matches.slice(taskOffset, taskOffset + TASK_PAGE_SIZE),
+        total: matches.length,
+        limit: TASK_PAGE_SIZE,
+        offset: taskOffset,
+      };
+    },
   });
   useEffect(() => {
     const page = tasksQuery.data;

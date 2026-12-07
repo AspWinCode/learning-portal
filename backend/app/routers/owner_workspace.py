@@ -3336,8 +3336,9 @@ async def list_tasks(
         (OwnerWorkspaceTask.status == "new", 1),
         (OwnerWorkspaceTask.status == "in_progress", 2),
         (OwnerWorkspaceTask.status == "waiting", 3),
-        (OwnerWorkspaceTask.status == "completed", 4),
-        (OwnerWorkspaceTask.status == "cancelled", 5),
+        (OwnerWorkspaceTask.status == "on_review", 4),
+        (OwnerWorkspaceTask.status == "completed", 5),
+        (OwnerWorkspaceTask.status == "cancelled", 6),
         else_=99,
     )
     if sb == "created_at":
@@ -3416,7 +3417,7 @@ async def task_status_counts(
         .group_by(OwnerWorkspaceTask.status)
         .all()
     )
-    known = ("new", "in_progress", "waiting", "completed", "cancelled")
+    known = ("new", "in_progress", "waiting", "on_review", "completed", "cancelled")
     by_status: Dict[str, int] = {s: 0 for s in known}
     for st, cnt in rows:
         k = st if st is not None else ""

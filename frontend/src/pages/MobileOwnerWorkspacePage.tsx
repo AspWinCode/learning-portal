@@ -29,7 +29,9 @@ const MobileOwnerWorkspacePage: React.FC = () => {
   const navigate = useNavigate();
   const [mainTab, setMainTab] = useState(0);
   const [projectStatus, setProjectStatus] = useState('');
-  const [taskStatus, setTaskStatus] = useState('');
+  // Completed tasks remain available through the explicit "Завершённые" tab,
+  // but the PWA opens on the actionable list to keep the mobile workspace focused.
+  const [taskStatus, setTaskStatus] = useState(ACTIVE_TASK_FILTER);
   const [taskProjectId, setTaskProjectId] = useState<number>();
   const [taskOffset, setTaskOffset] = useState(0);
   const [allTasks, setAllTasks] = useState<OwnerWorkspaceTask[]>([]);

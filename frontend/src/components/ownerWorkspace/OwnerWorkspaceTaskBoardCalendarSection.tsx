@@ -462,6 +462,19 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
   };
 
   const timeGridDays = calendarMode === 'day' ? [calendarMonth] : visibleDays;
+  const displayedZones = React.useMemo(
+    () => (selectedZone ? zones.filter((zone) => zone.name === selectedZone) : zones),
+    [selectedZone, zones]
+  );
+  const zonesByDay = React.useMemo(() => {
+    const map = new Map<string, OwnerWorkspaceWorkZone[]>();
+    timeGridDays.forEach((day) => {
+      const weekday = (day.getDay() + 6) % 7;
+      const matches = displayedZones.filter((zone) => zone.weekday === weekday);
+      if (matches.length) map.set(format(day, 'yyyy-MM-dd'), matches);
+    });
+    return map;
+  }, [displayedZones, timeGridDays]);
   const timeGridRows = React.useMemo(
     () => Array.from({ length: 96 }, (_, index) => `${String(Math.floor(index / 4)).padStart(2, '0')}:${String((index % 4) * 15).padStart(2, '0')}`),
     []
@@ -574,6 +587,7 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
               return <Box key={key} sx={{ minHeight: 100, border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 0.5, bgcolor: inMonth ? 'background.paper' : 'action.hover', opacity: inMonth ? 1 : 0.65 }}>
                 <Typography variant="caption" sx={{ fontWeight: isToday(day) ? 700 : 500, color: isToday(day) ? 'primary.main' : 'text.primary' }}>{format(day, 'd')}</Typography>
                 <Stack spacing={0.5} sx={{ mt: 0.5, minWidth: 0 }}>
+                  {(zonesByDay.get(key) || []).map((zone) => <Chip key={`zone-${zone.id}`} size="small" label={`${zone.start_time}–${zone.end_time} ${zone.name}`} sx={{ height: 24, maxWidth: '100%', justifyContent: 'flex-start', border: '1px solid', borderColor: zone.color, color: zone.color, bgcolor: `${zone.color}18`, '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }} />)}
                   {(timeGridEventsByDay.get(key) || []).map((event) => <Chip key={event.id} size="small" variant="outlined" label={`${event.startTime} ${event.title}`} onClick={event.onClick} onContextMenu={(mouseEvent) => { if (!event.source) return; mouseEvent.preventDefault(); setContextMenu({ mouseX: mouseEvent.clientX + 2, mouseY: mouseEvent.clientY - 6, event }); }} sx={{ height: 24, maxWidth: '100%', justifyContent: 'flex-start', borderColor: toneStyles[event.tone].borderColor, color: toneStyles[event.tone].color, bgcolor: toneStyles[event.tone].backgroundColor, '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }} />)}
                 </Stack>
               </Box>;
@@ -593,7 +607,15 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
                 {timeGridDays.map((day) => {
                   const key = format(day, 'yyyy-MM-dd');
                   const events = timeGridEventsByDay.get(key) || [];
+                  const dayZones = zonesByDay.get(key) || [];
                   return <Box key={key} sx={{ position: 'relative', borderLeft: '1px solid', borderColor: 'divider', backgroundImage: 'repeating-linear-gradient(to bottom, transparent 0, transparent 23px, rgba(120, 120, 120, .18) 23px, rgba(120, 120, 120, .18) 24px)' }}>
+                    {dayZones.map((zone) => {
+                      const start = Math.max(0, Math.min(1439, timeToMinutes(zone.start_time)));
+                      const end = Math.max(start + 15, Math.min(1440, timeToMinutes(zone.end_time)));
+                      const top = (start / 15) * 24;
+                      const height = Math.max(24, ((end - start) / 15) * 24 - 2);
+                      return <Box key={`zone-${zone.id}`} sx={{ position: 'absolute', top, height, left: 1, right: 1, overflow: 'hidden', p: 0.75, border: '1px solid', borderColor: zone.color, borderRadius: 0.75, bgcolor: `${zone.color}18`, color: zone.color, pointerEvents: 'none', zIndex: 0 }}><Typography variant="caption" sx={{ display: 'block', fontWeight: 700, lineHeight: 1.2 }}>{zone.name}</Typography><Typography variant="caption" sx={{ display: 'block', lineHeight: 1.2 }}>{zone.start_time}–{zone.end_time}</Typography></Box>;
+                    })}
                     {events.map((event, index) => {
                       const start = Math.max(0, Math.min(1439, timeToMinutes(event.startTime)));
                       let end = timeToMinutes(event.endTime);

@@ -84,7 +84,7 @@ function errMsg(e: any): string {
  * DndContext/SortableContext на каждый уровень дерева, т.к. drag разрешён
  * только внутри одного родителя (cross-parent move — отдельная будущая
  * задача, см. CodelabStudioPage audit). */
-function SiblingsList({ items, depth, parentId, canManage, onReorder, onAddChild, onEdit, onArchive, onDelete }: {
+function SiblingsList({ items, depth, parentId, canManage, onReorder, onAddChild, onEdit, onArchive, onDelete, onConvertToSubmodule }: {
   items: CodelabLearningItem[];
   depth: number;
   parentId: number | null;
@@ -94,6 +94,7 @@ function SiblingsList({ items, depth, parentId, canManage, onReorder, onAddChild
   onEdit: (item: CodelabLearningItem) => void;
   onArchive: (item: CodelabLearningItem) => void;
   onDelete: (item: CodelabLearningItem) => void;
+  onConvertToSubmodule: (item: CodelabLearningItem) => void;
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const ids = items.map((i) => i.id);
@@ -131,6 +132,7 @@ function SiblingsList({ items, depth, parentId, canManage, onReorder, onAddChild
             onEdit={onEdit}
             onArchive={onArchive}
             onDelete={onDelete}
+            onConvertToSubmodule={onConvertToSubmodule}
           />
         ))}
       </SortableContext>
@@ -146,7 +148,7 @@ function SiblingsList({ items, depth, parentId, canManage, onReorder, onAddChild
  * (материал/задача) можно добавить на любом структурном уровне, но не под
  * самим материалом/задачей. Drag — только за хэндл слева (не за всю строку,
  * иначе конфликтует с кликом по строке, который открывает редактирование). */
-function TreeItemRow({ item, depth, canManage, isFirst, isLast, onAddChild, onEdit, onArchive, onDelete, onMoveUp, onMoveDown, onReorder }: {
+function TreeItemRow({ item, depth, canManage, isFirst, isLast, onAddChild, onEdit, onArchive, onDelete, onConvertToSubmodule, onMoveUp, onMoveDown, onReorder }: {
   item: CodelabLearningItem;
   depth: number;
   canManage: boolean;
@@ -156,6 +158,7 @@ function TreeItemRow({ item, depth, canManage, isFirst, isLast, onAddChild, onEd
   onEdit: (item: CodelabLearningItem) => void;
   onArchive: (item: CodelabLearningItem) => void;
   onDelete: (item: CodelabLearningItem) => void;
+  onConvertToSubmodule: (item: CodelabLearningItem) => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onReorder: (parentId: number | null, orderedIds: number[]) => void;
@@ -222,6 +225,7 @@ function TreeItemRow({ item, depth, canManage, isFirst, isLast, onAddChild, onEd
           {isStructural && <MenuItem onClick={() => { onAddChild(item.id, 'quiz'); close(); }}>+ Тест</MenuItem>}
           {isStructural && <MenuItem onClick={() => { onAddChild(item.id, 'project'); close(); }}>+ Проект</MenuItem>}
           {isStructural && <Divider />}
+          {canManage && item.type === 'module' && item.parent_id == null && <MenuItem onClick={() => { onConvertToSubmodule(item); close(); }}>Сделать подмодулем «13 задание»</MenuItem>}
           <MenuItem onClick={() => { onEdit(item); close(); }}>Редактировать</MenuItem>
           {canManage && <MenuItem disabled={isFirst} onClick={() => { onMoveUp(); close(); }}>Переместить выше</MenuItem>}
           {canManage && <MenuItem disabled={isLast} onClick={() => { onMoveDown(); close(); }}>Переместить ниже</MenuItem>}
@@ -240,6 +244,7 @@ function TreeItemRow({ item, depth, canManage, isFirst, isLast, onAddChild, onEd
           onEdit={onEdit}
           onArchive={onArchive}
           onDelete={onDelete}
+          onConvertToSubmodule={onConvertToSubmodule}
         />
       )}
     </Box>
@@ -415,6 +420,22 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
   };
 
   const refresh = () => { if (selected) selectCourse(selected); };
+
+  const convertModuleToSubmodule = async (item: CodelabLearningItem) => {
+    if (!selected) return;
+    const parent = tree.find((candidate) => candidate.type === 'module' && candidate.title.trim().toLowerCase() === '13 задание');
+    if (!parent || parent.id === item.id) {
+      onToast({ msg: 'Не найден корневой модуль «13 задание»', err: true });
+      return;
+    }
+    try {
+      await api.updateItem(item.id, { type: 'submodule', parent_id: parent.id });
+      onToast({ msg: `«${item.title}» перемещён в «13 задание»` });
+      refresh();
+    } catch (e: any) {
+      onToast({ msg: errMsg(e), err: true });
+    }
+  };
 
   const closePackageImport = () => {
     setPackageImportOpen(false);
@@ -1070,6 +1091,7 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
                   canManage={canManage}
                   onReorder={reorderSiblings}
                   onAddChild={openCreate} onEdit={openEdit} onArchive={toggleArchive} onDelete={setDeleteTarget}
+                  onConvertToSubmodule={convertModuleToSubmodule}
                 />
                 {tree.length === 0 && (
                   <Stack spacing={1} sx={{ p: 2 }}>

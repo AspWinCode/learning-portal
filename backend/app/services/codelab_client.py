@@ -218,6 +218,17 @@ async def get_course_analytics(user, course_id: int) -> dict:
     return await _request("GET", f"/api/lms-admin/courses/{course_id}/analytics", user)
 
 
+async def preview_import_tasks(user, course_id: int, filename: str, data: bytes, task_type: str) -> dict:
+    return await _request("POST", f"/api/lms-admin/courses/{course_id}/import-tasks/preview", user,
+                          files={"file": (filename, data, "text/csv")}, extra_params={"task_type": task_type})
+
+
+async def import_tasks(user, course_id: int, filename: str, data: bytes, task_type: str, publish: bool = False) -> dict:
+    return await _request("POST", f"/api/lms-admin/courses/{course_id}/import-tasks", user,
+                          files={"file": (filename, data, "text/csv")},
+                          extra_params={"task_type": task_type, "publish": str(publish).lower()})
+
+
 # ─── Пользователи Codelab: блокировка/сессии/история входов (IAM-004) ──────
 
 async def list_codelab_users(user, q: Optional[str] = None) -> List[dict]:

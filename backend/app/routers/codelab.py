@@ -454,6 +454,29 @@ async def admin_preview_import_package(
         _raise(e)
 
 
+@router.post("/admin/courses/{course_id}/import-tasks/preview")
+async def admin_preview_import_tasks(course_id: int, file: UploadFile = FastAPIFile(...), task_type: str = Query("ege_task"), current_user: User = Depends(_manage)):
+    if task_type not in ("oge_task", "ege_task"):
+        raise HTTPException(status_code=422, detail="Неизвестный тип экзаменационного задания")
+    try:
+        return await cl.preview_import_tasks(current_user, course_id, file.filename or "tasks.csv", await file.read(), task_type)
+    except CodelabError as e:
+        _raise(e)
+
+
+@router.post("/admin/courses/{course_id}/import-tasks")
+async def admin_import_tasks(course_id: int, file: UploadFile = FastAPIFile(...), task_type: str = Query("ege_task"), publish: bool = Query(False), current_user: User = Depends(_manage), db: Session = Depends(get_db)):
+    if task_type not in ("oge_task", "ege_task"):
+        raise HTTPException(status_code=422, detail="Неизвестный тип экзаменационного задания")
+    try:
+        result = await cl.import_tasks(current_user, course_id, file.filename or "tasks.csv", await file.read(), task_type, publish)
+    except CodelabError as e:
+        _raise(e)
+        return
+    log_action(db, current_user.id, "import", "codelab_exam_tasks", course_id, {"type": task_type, "result": result})
+    return result
+
+
 @router.post("/admin/courses/{course_id}/import-package")
 async def admin_import_package(
     course_id: int,

@@ -27,7 +27,7 @@ import {
 } from '../services/codelabApi';
 
 const CONTENT_TYPE_LABEL: Record<string, string> = {
-  theory: 'Материал', task: 'Задача', oge_task: 'Задание ОГЭ', snap_task: 'Snap!', gdevelop_task: 'GDevelop', turtle_task: 'Черепашка', quiz: 'Тест', project: 'Проект',
+  theory: 'Материал', task: 'Задача', oge_task: 'Задание ОГЭ', ege_task: 'Задание ЕГЭ', snap_task: 'Snap!', gdevelop_task: 'GDevelop', turtle_task: 'Черепашка', quiz: 'Тест', project: 'Проект',
 };
 
 // snap_task, gdevelop_task и turtle_task устроены одинаково (шаги слева,
@@ -218,6 +218,7 @@ function TreeItemRow({ item, depth, canManage, isFirst, isLast, onAddChild, onEd
           {isStructural && <MenuItem onClick={() => { onAddChild(item.id, 'gdevelop_task'); close(); }}>+ GDevelop-задание</MenuItem>}
           {isStructural && <MenuItem onClick={() => { onAddChild(item.id, 'turtle_task'); close(); }}>+ Задание Черепашка</MenuItem>}
           {isStructural && <MenuItem onClick={() => { onAddChild(item.id, 'oge_task'); close(); }}>+ Задание ОГЭ</MenuItem>}
+          {isStructural && <MenuItem onClick={() => { onAddChild(item.id, 'ege_task'); close(); }}>+ Задание ЕГЭ</MenuItem>}
           {isStructural && <MenuItem onClick={() => { onAddChild(item.id, 'quiz'); close(); }}>+ Тест</MenuItem>}
           {isStructural && <MenuItem onClick={() => { onAddChild(item.id, 'project'); close(); }}>+ Проект</MenuItem>}
           {isStructural && <Divider />}
@@ -334,6 +335,10 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
   const [packageAssets, setPackageAssets] = useState<File[]>([]);
   const [packagePreview, setPackagePreview] = useState<CodelabPackageImportPreview | null>(null);
   const [packageImportLoading, setPackageImportLoading] = useState(false);
+  const [examImportOpen, setExamImportOpen] = useState(false);
+  const [examImportFile, setExamImportFile] = useState<File | null>(null);
+  const [examImportPreview, setExamImportPreview] = useState<any>(null);
+  const [examImportBusy, setExamImportBusy] = useState(false);
   const [nodeDialog, setNodeDialog] = useState<NodeDialogState | null>(null);
   const [nodeTitle, setNodeTitle] = useState('');
   const [nodeContent, setNodeContent] = useState('');
@@ -445,6 +450,25 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
     }
   };
 
+  const previewExamImport = async () => {
+    if (!selected || !examImportFile) return;
+    setExamImportBusy(true);
+    try { setExamImportPreview(await api.previewImportTasks(selected.id, examImportFile, 'ege_task')); }
+    catch (e: any) { onToast({ msg: errMsg(e), err: true }); }
+    finally { setExamImportBusy(false); }
+  };
+  const runExamImport = async () => {
+    if (!selected || !examImportFile || !examImportPreview || examImportPreview.error_count) return;
+    setExamImportBusy(true);
+    try {
+      const result = await api.importTasks(selected.id, examImportFile, 'ege_task');
+      onToast({ msg: `Импортировано заданий ЕГЭ: ${result.created}` });
+      setExamImportOpen(false); setExamImportFile(null); setExamImportPreview(null);
+      await selectCourse(selected);
+    } catch (e: any) { onToast({ msg: errMsg(e), err: true }); }
+    finally { setExamImportBusy(false); }
+  };
+
   const restoreDraft = async () => {
     if (!selected) return;
     try {
@@ -505,7 +529,7 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
     setOgeAllowRetryAfterSuccess(item.oge_allow_retry_after_success ?? true);
     setOgeShowResultImmediately(item.oge_show_result_immediately ?? true);
     setOgeShowCorrectAnswer(item.oge_show_correct_answer ?? false);
-    if (item.type === 'oge_task') setOgeAttachments(extractTaskAttachments(item.content || ''));
+    if (['oge_task', 'ege_task'].includes(item.type)) setOgeAttachments(extractTaskAttachments(item.content || ''));
     if (item.type === 'task' && item.problem_revision_id) {
       setTaskLoading(true);
       api.getTask(item.problem_revision_id)
@@ -543,7 +567,7 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
       setOgeCaseSensitive(!!full.oge_answer?.case_sensitive);
       setOgeIgnoreSpaces(full.oge_answer?.ignore_spaces ?? true);
       setOgeExplanation(full.oge_answer?.explanation || '');
-      if (full.type === 'oge_task') setOgeAttachments(extractTaskAttachments(full.content || ''));
+      if (['oge_task', 'ege_task'].includes(full.type)) setOgeAttachments(extractTaskAttachments(full.content || ''));
       if (full.type === 'snap_task' || full.type === 'gdevelop_task' || full.type === 'turtle_task') {
         setSnapSteps(full.steps && full.steps.length > 0 ? full.steps : [{ title: '', content: '' }]);
       }
@@ -730,7 +754,7 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
           });
           onToast({ msg: 'Тест добавлен' });
         }
-      } else if (nodeDialog.type === 'oge_task') {
+      } else if (['oge_task', 'ege_task'].includes(nodeDialog.type)) {
         const accepted_answers = ogeAcceptedAnswers.split(/[,\n]/).map((value) => value.trim()).filter(Boolean);
         const patch = {
           title: nodeTitle, content: withTaskAttachments(nodeContent, ogeAttachments),
@@ -746,7 +770,7 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
           onToast({ msg: 'Задание ОГЭ обновлено' });
         } else {
           await api.createItem(selected.id, {
-            type: 'oge_task', ...patch,
+            type: nodeDialog.type, ...patch,
             parent_id: nodeDialog.parentId, position: siblingCount(nodeDialog.parentId),
           });
           onToast({ msg: 'Задание ОГЭ добавлено' });
@@ -1003,6 +1027,7 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
             <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
               <Typography variant="h6">{selected.title}</Typography>
               <Stack direction="row" spacing={1}>
+                <Button size="small" variant="outlined" onClick={() => setExamImportOpen(true)}>Импорт заданий ЕГЭ CSV</Button>
                 <Button size="small" variant="outlined" startIcon={<CloudUploadIcon />} onClick={() => setPackageImportOpen(true)}>
                   Импорт пакета
                 </Button>
@@ -1128,8 +1153,28 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
         </DialogActions>
       </Dialog>
 
+      <Dialog open={examImportOpen} onClose={examImportBusy ? undefined : () => { setExamImportOpen(false); setExamImportPreview(null); }} fullWidth maxWidth="sm">
+        <DialogTitle>Импорт заданий ЕГЭ</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Загрузите CSV с колонками title;content;answer;checker;module. Сначала проверьте строки, затем создайте задания в черновике.</Typography>
+          <Button component="label" variant="outlined" disabled={examImportBusy}>
+            {examImportFile?.name || 'Выбрать CSV'}
+            <input hidden type="file" accept=".csv,text/csv" onChange={(e) => { setExamImportFile(e.target.files?.[0] || null); setExamImportPreview(null); e.target.value = ''; }} />
+          </Button>
+          {examImportPreview && <Alert sx={{ mt: 2 }} severity={examImportPreview.error_count ? 'error' : 'success'}>
+            Строк: {examImportPreview.rows?.length}; готовы: {examImportPreview.valid_count}; ошибки: {examImportPreview.error_count}; дубликаты: {examImportPreview.duplicate_count}
+            {!!examImportPreview.rows?.some((row: any) => row.errors?.length) && <Typography variant="body2">{examImportPreview.rows.filter((row: any) => row.errors?.length).map((row: any) => `Строка ${row.line}: ${row.errors.join(', ')}`).join('; ')}</Typography>}
+          </Alert>}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setExamImportOpen(false)} disabled={examImportBusy}>Отмена</Button>
+          <Button onClick={previewExamImport} disabled={!examImportFile || examImportBusy}>{examImportBusy ? <CircularProgress size={18} /> : 'Проверить'}</Button>
+          <Button variant="contained" onClick={runExamImport} disabled={!examImportPreview || !!examImportPreview.error_count || examImportBusy}>Создать черновик</Button>
+        </DialogActions>
+      </Dialog>
+
       <Dialog
-        open={!!nodeDialog && nodeDialog.type !== 'task' && nodeDialog.type !== 'snap_task' && nodeDialog.type !== 'gdevelop_task' && nodeDialog.type !== 'turtle_task' && nodeDialog.type !== 'quiz' && nodeDialog.type !== 'oge_task'}
+        open={!!nodeDialog && nodeDialog.type !== 'task' && nodeDialog.type !== 'snap_task' && nodeDialog.type !== 'gdevelop_task' && nodeDialog.type !== 'turtle_task' && nodeDialog.type !== 'quiz' && nodeDialog.type !== 'oge_task' && nodeDialog.type !== 'ege_task'}
         onClose={() => setNodeDialog(null)} fullWidth
         maxWidth={nodeDialog?.type === 'theory' || nodeDialog?.type === 'project' ? 'md' : 'sm'}
       >
@@ -1161,12 +1206,12 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={nodeDialog?.type === 'oge_task'} onClose={() => setNodeDialog(null)} fullWidth maxWidth="md">
-        <DialogTitle>{nodeDialog?.editing ? 'Редактирование задания ОГЭ' : 'Новое задание ОГЭ'}</DialogTitle>
+      <Dialog open={['oge_task', 'ege_task'].includes(nodeDialog?.type || '')} onClose={() => setNodeDialog(null)} fullWidth maxWidth="md">
+        <DialogTitle>{nodeDialog?.editing ? `Редактирование задания ${nodeDialog.type === 'ege_task' ? 'ЕГЭ' : 'ОГЭ'}` : `Новое задание ${nodeDialog?.type === 'ege_task' ? 'ЕГЭ' : 'ОГЭ'}`}</DialogTitle>
         <DialogContent>
           <TextField autoFocus fullWidth label="Название" value={nodeTitle} onChange={(e) => setNodeTitle(e.target.value)} sx={{ mt: 1, mb: 2 }} />
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-            Ученик увидит условие и поле для короткого числового ответа.
+            Ученик увидит условие и поле для ответа. Ответ хранится отдельно и автоматически проверяется.
           </Typography>
           <NotesEditor
             value={nodeContent}
@@ -2116,6 +2161,15 @@ function AnalyticsTab({ onToast }: { onToast: (t: Toast) => void }) {
               {data.tasks.length === 0 && (
                 <TableRow><TableCell colSpan={7}><Typography variant="caption" color="text.secondary">Нет задач или посылок</Typography></TableCell></TableRow>
               )}
+            </TableBody>
+          </Table>
+
+          <Typography variant="subtitle2" sx={{ mt: 3, mb: 1 }}>Задания ЕГЭ: {data.ege_overview?.total_tasks ?? 0}; попыток: {data.ege_overview?.total_attempts ?? 0}; средняя доля верных ответов: {data.ege_overview?.avg_correct_rate_percent ?? 0}%</Typography>
+          <Table size="small">
+            <TableHead><TableRow><TableCell>Задание</TableCell><TableCell>Пытались</TableCell><TableCell>Верно</TableCell><TableCell>Неверно</TableCell><TableCell>Доля верных ответов</TableCell><TableCell>Ср. попыток</TableCell></TableRow></TableHead>
+            <TableBody>
+              {(data.ege_tasks || []).map((task) => <TableRow key={task.item_id}><TableCell>{task.title}</TableCell><TableCell>{task.students_attempted}</TableCell><TableCell>{task.correct_count}</TableCell><TableCell>{task.incorrect_count}</TableCell><TableCell>{task.correct_rate_percent}%</TableCell><TableCell>{task.avg_attempts ?? '—'}</TableCell></TableRow>)}
+              {!data.ege_tasks?.length && <TableRow><TableCell colSpan={6}><Typography variant="caption" color="text.secondary">Пока нет заданий ЕГЭ или попыток</Typography></TableCell></TableRow>}
             </TableBody>
           </Table>
 

@@ -318,6 +318,8 @@ export interface CodelabCourseAnalytics {
   overview: CodelabCourseOverview;
   tasks: CodelabTaskDifficulty[];
   stuck_students: CodelabStuckStudent[];
+  ege_tasks: Array<{ item_id: number; title: string; students_attempted: number; correct_count: number; incorrect_count: number; correct_rate_percent: number; avg_attempts: number | null; last_attempt_at: string | null }>;
+  ege_overview: { total_tasks: number; solved_tasks: number; avg_correct_rate_percent: number; total_attempts: number };
 }
 
 export interface CodelabStuckStudent {
@@ -353,6 +355,14 @@ export interface CodelabLoginEvent {
 const B = '/codelab/admin';
 
 export const codelabStudioApi = {
+  previewImportTasks: async (courseId: number, file: File, taskType: 'oge_task' | 'ege_task') => {
+    const form = new FormData(); form.append('file', file);
+    return (await api.post(`${B}/courses/${courseId}/import-tasks/preview`, form, { params: { task_type: taskType }, headers: { 'Content-Type': 'multipart/form-data' } })).data;
+  },
+  importTasks: async (courseId: number, file: File, taskType: 'oge_task' | 'ege_task') => {
+    const form = new FormData(); form.append('file', file);
+    return (await api.post(`${B}/courses/${courseId}/import-tasks`, form, { params: { task_type: taskType }, headers: { 'Content-Type': 'multipart/form-data' } })).data;
+  },
   listCourses: (): Promise<CodelabCourse[]> => api.get(`${B}/courses`).then((r) => r.data),
   createCourse: (p: { title: string; slug?: string; description?: string }): Promise<CodelabCourse> =>
     api.post(`${B}/courses`, p).then((r) => r.data),

@@ -3302,6 +3302,22 @@ class OwnerWorkspaceRecurringSlot(Base):
     creator = relationship("User", foreign_keys=[created_by])
 
 
+class OwnerWorkspaceWorkZone(Base):
+    __tablename__ = "owner_workspace_work_zones"
+
+    id = Column(String(64), primary_key=True)
+    name = Column(String(255), nullable=False)
+    color = Column(String(32), nullable=False, server_default="#4F46E5")
+    weekday = Column(Integer, nullable=False)
+    start_time = Column(Time, nullable=False)
+    end_time = Column(Time, nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+    creator = relationship("User", foreign_keys=[created_by])
+
+
 class OwnerWorkspaceMeetingContact(Base):
     __tablename__ = "owner_workspace_meeting_contacts"
     __table_args__ = (

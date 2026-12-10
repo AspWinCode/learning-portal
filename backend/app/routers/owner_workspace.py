@@ -1,10 +1,11 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
 from typing import Dict, List, Optional
 
 from pydantic import BaseModel
 
 import logging
+import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.encoders import jsonable_encoder
@@ -67,6 +68,7 @@ from app.models import (
     OwnerWorkspaceConversationRead,
     OwnerWorkspaceMeeting,
     OwnerWorkspaceRecurringSlot,
+    OwnerWorkspaceWorkZone,
     OwnerWorkspaceMeetingContact,
     OwnerWorkspaceMeetingReschedule,
     OwnerWorkspaceMeetingTask,
@@ -131,6 +133,9 @@ from app.schemas.owner_workspace import (
     OwnerWorkspaceRecurringSlotCreate,
     OwnerWorkspaceRecurringSlotResponse,
     OwnerWorkspaceRecurringSlotUpdate,
+    OwnerWorkspaceWorkZoneCreate,
+    OwnerWorkspaceWorkZoneResponse,
+    OwnerWorkspaceWorkZoneUpdate,
     OwnerWorkspaceNotificationsEnvelope,
     OwnerWorkspaceNotificationResponse,
     OwnerWorkspaceWebPushStatusResponse,
@@ -1073,6 +1078,84 @@ def _meeting_to_response(db: Session, meeting: OwnerWorkspaceMeeting) -> OwnerWo
         updated_at=meeting.updated_at,
         closed_at=meeting.closed_at,
     )
+
+
+@router.get("/work-zones", response_model=List[OwnerWorkspaceWorkZoneResponse])
+async def list_work_zones(
+    db: Session = Depends(get_db),
+    ctx: OwnerWorkspaceAccessContext = Depends(get_owner_workspace_access),
+):
+    return db.query(OwnerWorkspaceWorkZone).filter(
+        OwnerWorkspaceWorkZone.created_by == ctx.user.id
+    ).order_by(OwnerWorkspaceWorkZone.weekday.asc(), OwnerWorkspaceWorkZone.start_time.asc(), OwnerWorkspaceWorkZone.name.asc()).all()
+
+
+@router.post("/work-zones", response_model=OwnerWorkspaceWorkZoneResponse, status_code=status.HTTP_201_CREATED)
+async def create_work_zone(
+    payload: OwnerWorkspaceWorkZoneCreate,
+    db: Session = Depends(get_db),
+    ctx: OwnerWorkspaceAccessContext = Depends(get_owner_workspace_access),
+):
+    if not payload.name.strip():
+        raise HTTPException(status_code=400, detail="Название зоны обязательно")
+    if payload.end_time <= payload.start_time:
+        raise HTTPException(status_code=400, detail="Время окончания должно быть позже времени начала")
+    row = OwnerWorkspaceWorkZone(
+        id=uuid.uuid4().hex,
+        name=payload.name.strip(),
+        color=payload.color.strip() or "#4F46E5",
+        weekday=payload.weekday,
+        start_time=payload.start_time,
+        end_time=payload.end_time,
+        created_by=ctx.user.id,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@router.patch("/work-zones/{zone_id}", response_model=OwnerWorkspaceWorkZoneResponse)
+async def update_work_zone(
+    zone_id: str,
+    payload: OwnerWorkspaceWorkZoneUpdate,
+    db: Session = Depends(get_db),
+    ctx: OwnerWorkspaceAccessContext = Depends(get_owner_workspace_access),
+):
+    row = db.query(OwnerWorkspaceWorkZone).filter(
+        OwnerWorkspaceWorkZone.id == zone_id,
+        OwnerWorkspaceWorkZone.created_by == ctx.user.id,
+    ).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Рабочая зона не найдена")
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data:
+        data["name"] = data["name"].strip()
+        if not data["name"]:
+            raise HTTPException(status_code=400, detail="Название зоны обязательно")
+    for key, value in data.items():
+        setattr(row, key, value)
+    if row.end_time <= row.start_time:
+        raise HTTPException(status_code=400, detail="Время окончания должно быть позже времени начала")
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@router.delete("/work-zones/{zone_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_work_zone(
+    zone_id: str,
+    db: Session = Depends(get_db),
+    ctx: OwnerWorkspaceAccessContext = Depends(get_owner_workspace_access),
+):
+    row = db.query(OwnerWorkspaceWorkZone).filter(
+        OwnerWorkspaceWorkZone.id == zone_id,
+        OwnerWorkspaceWorkZone.created_by == ctx.user.id,
+    ).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Рабочая зона не найдена")
+    db.delete(row)
+    db.commit()
 
 
 @router.get("/recurring-slots", response_model=List[OwnerWorkspaceRecurringSlotResponse])

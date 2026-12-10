@@ -1012,4 +1012,33 @@ class OwnerWorkspaceRecurringSlotResponse(OwnerWorkspaceRecurringSlotBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class OwnerWorkspaceWorkZoneBase(BaseModel):
+    name: str
+    color: str = "#4F46E5"
+    weekday: int = Field(..., ge=0, le=6)
+    start_time: time
+    end_time: time
+
+
+class OwnerWorkspaceWorkZoneCreate(OwnerWorkspaceWorkZoneBase):
+    pass
+
+
+class OwnerWorkspaceWorkZoneUpdate(BaseModel):
+    name: Optional[str] = None
+    color: Optional[str] = None
+    weekday: Optional[int] = Field(default=None, ge=0, le=6)
+    start_time: Optional[time] = None
+    end_time: Optional[time] = None
+
+
+class OwnerWorkspaceWorkZoneResponse(OwnerWorkspaceWorkZoneBase):
+    id: str
+    created_by: int
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 __all__ = [name for name in globals() if not name.startswith("_")]

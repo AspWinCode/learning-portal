@@ -13,6 +13,7 @@ import type {
   OwnerWorkspaceMessage,
   OwnerWorkspaceMeeting,
   OwnerWorkspaceRecurringSlot,
+  OwnerWorkspaceWorkZone,
   OwnerWorkspaceNotificationsEnvelope,
   OwnerWorkspaceProject,
   OwnerWorkspaceProjectDocument,
@@ -379,6 +380,21 @@ export const ownerWorkspaceApi = {
   },
   deleteRecurringSlot: async (id: number): Promise<void> => {
     await api.delete(`/api/owner-workspace/recurring-slots/${id}`);
+  },
+  listWorkZones: async (): Promise<OwnerWorkspaceWorkZone[]> => {
+    const response = await api.get('/api/owner-workspace/work-zones');
+    return response.data;
+  },
+  createWorkZone: async (payload: Omit<OwnerWorkspaceWorkZone, 'id'>): Promise<OwnerWorkspaceWorkZone> => {
+    const response = await api.post('/api/owner-workspace/work-zones', payload);
+    return response.data;
+  },
+  updateWorkZone: async (id: string, payload: Partial<Omit<OwnerWorkspaceWorkZone, 'id'>>): Promise<OwnerWorkspaceWorkZone> => {
+    const response = await api.patch(`/api/owner-workspace/work-zones/${id}`, payload);
+    return response.data;
+  },
+  deleteWorkZone: async (id: string): Promise<void> => {
+    await api.delete(`/api/owner-workspace/work-zones/${id}`);
   },
   createMeeting: async (payload: {
     title: string;

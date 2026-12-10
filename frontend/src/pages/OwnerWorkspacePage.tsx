@@ -114,6 +114,21 @@ import { getEffectiveRole } from '../utils/permissions';
 const OwnerWorkspaceSettingsDialogs = React.lazy(
   () => import('../components/ownerWorkspace/OwnerWorkspaceSettingsDialogs').then((module) => ({ default: module.OwnerWorkspaceSettingsDialogs }))
 );
+
+const readStoredWorkZones = (): OwnerWorkspaceWorkZone[] => {
+  try {
+    const raw = localStorage.getItem('owner_workspace_work_zones');
+    const stored = raw ? JSON.parse(raw) : [];
+    const palette = ['#2563EB', '#16A34A', '#EA580C', '#9333EA', '#DB2777', '#0891B2', '#CA8A04'];
+    return Array.isArray(stored)
+      ? stored.map((zone: OwnerWorkspaceWorkZone, index: number) => ({
+          ...zone,
+          color: !zone.color || zone.color === '#4F46E5' ? palette[index % palette.length] : zone.color,
+        }))
+      : [];
+  } catch { return []; }
+};
+
 const OwnerWorkspaceHistoryTab = React.lazy(
   () => import('../components/ownerWorkspace/OwnerWorkspaceHistoryTab').then((module) => ({ default: module.OwnerWorkspaceHistoryTab }))
 );
@@ -1065,20 +1080,36 @@ const OwnerWorkspacePage: React.FC<OwnerWorkspacePageProps> = ({ initialTab, ini
     ]
   );
   const [calendarMonth, setCalendarMonth] = useState(() => new Date());
-  const [workZones, setWorkZones] = useState<OwnerWorkspaceWorkZone[]>(() => {
-    try {
-      const raw = localStorage.getItem('owner_workspace_work_zones');
-      const stored = raw ? JSON.parse(raw) : [];
-      const palette = ['#2563EB', '#16A34A', '#EA580C', '#9333EA', '#DB2777', '#0891B2', '#CA8A04'];
-      return Array.isArray(stored)
-        ? stored.map((zone: OwnerWorkspaceWorkZone, index: number) => ({
-            ...zone,
-            color: !zone.color || zone.color === '#4F46E5' ? palette[index % palette.length] : zone.color,
-          }))
-        : [];
-    } catch { return []; }
-  });
+  const [workZones, setWorkZones] = useState<OwnerWorkspaceWorkZone[]>(readStoredWorkZones);
   const [zoneClock, setZoneClock] = useState(() => Date.now());
+  useEffect(() => {
+    let mounted = true;
+    const storedZones = readStoredWorkZones();
+    ownerWorkspaceApi.listWorkZones().then(async (serverZones) => {
+      if (serverZones.length || storedZones.length === 0) {
+        if (mounted) setWorkZones(serverZones);
+        return;
+      }
+      const migratedZones: OwnerWorkspaceWorkZone[] = [];
+      for (const zone of storedZones) {
+        try {
+          migratedZones.push(await ownerWorkspaceApi.createWorkZone({
+            name: zone.name,
+            color: zone.color,
+            weekday: zone.weekday,
+            start_time: zone.start_time,
+            end_time: zone.end_time,
+          }));
+        } catch {
+          // Keep the local zone visible if a one-time migration cannot be saved.
+        }
+      }
+      if (mounted && migratedZones.length) setWorkZones(migratedZones);
+    }).catch(() => {
+      // Local storage remains a safe fallback when the API is temporarily unavailable.
+    });
+    return () => { mounted = false; };
+  }, []);
   useEffect(() => {
     localStorage.setItem('owner_workspace_work_zones', JSON.stringify(workZones));
   }, [workZones]);

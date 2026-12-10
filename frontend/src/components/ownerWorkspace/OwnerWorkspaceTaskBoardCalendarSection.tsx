@@ -142,6 +142,8 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
   const [zoneStart, setZoneStart] = React.useState('09:00');
   const [zoneEnd, setZoneEnd] = React.useState('13:00');
   const [zoneColor, setZoneColor] = React.useState('#4F46E5');
+  const [zoneSaving, setZoneSaving] = React.useState(false);
+  const [zoneError, setZoneError] = React.useState('');
   const [selectedZone, setSelectedZone] = React.useState('');
   const [meetingDialogOpen, setMeetingDialogOpen] = React.useState(false);
   const [meetingSaving, setMeetingSaving] = React.useState(false);
@@ -384,14 +386,23 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
     onRecurringSlotsChange(recurringSlots.filter((slot) => slot.id !== slotEditing.id));
     setSlotDialogOpen(false);
   };
-  const addZone = () => {
+  const addZone = async () => {
     const name = zoneName.trim();
     if (!name || !zoneStart || !zoneEnd) return;
-    onZonesChange([...zones, { id: `${Date.now()}`, name, color: zoneColor, weekday: Number(zoneWeekday), start_time: zoneStart, end_time: zoneEnd }]);
-    setSelectedZone(name);
-    setZoneName('');
-    setZoneColor('#4F46E5');
-    setZoneDialogOpen(false);
+    setZoneSaving(true);
+    setZoneError('');
+    try {
+      const saved = await ownerWorkspaceApi.createWorkZone({ name, color: zoneColor, weekday: Number(zoneWeekday), start_time: zoneStart, end_time: zoneEnd });
+      onZonesChange([...zones, saved]);
+      setSelectedZone(name);
+      setZoneName('');
+      setZoneColor('#4F46E5');
+      setZoneDialogOpen(false);
+    } catch {
+      setZoneError('Не удалось сохранить зону. Попробуйте ещё раз.');
+    } finally {
+      setZoneSaving(false);
+    }
   };
 
   if (taskViewMode === 'kanban') {
@@ -578,6 +589,7 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
           <Button size="small" startIcon={<AddIcon />} variant="outlined" onClick={() => setZoneDialogOpen(true)}>Добавить зону</Button>
           {canCreateMeeting && <Button size="small" startIcon={<EventIcon />} variant="contained" onClick={() => openMeetingDialog()}>Встреча</Button>}
         </Stack>
+        {zoneError && <Typography color="error" variant="body2" sx={{ mb: 1 }}>{zoneError}</Typography>}
         {calendarMode === 'month' ? (
           <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.5 }}>
             {weekdaysShort.map((weekday) => <Typography key={weekday} variant="caption" color="text.secondary" sx={{ textAlign: 'center', fontWeight: 600 }}>{weekday}</Typography>)}
@@ -694,7 +706,7 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setZoneDialogOpen(false)}>Отмена</Button>
-          <Button variant="contained" onClick={addZone} disabled={!zoneName.trim()}>Создать</Button>
+          <Button variant="contained" onClick={() => void addZone()} disabled={!zoneName.trim() || zoneSaving}>{zoneSaving ? 'Сохранение…' : 'Создать'}</Button>
         </DialogActions>
       </Dialog>
       <Dialog open={meetingDialogOpen} onClose={() => setMeetingDialogOpen(false)} maxWidth="xs" fullWidth>

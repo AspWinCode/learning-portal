@@ -3567,9 +3567,11 @@ export interface TrainerRateRow {
 }
 
 export const ownerCalculationsApi = {
-  getTrainers: async (period: OwnerCalculationPeriod): Promise<TrainerCalculationRow[]> => {
+  getTrainers: async (period: OwnerCalculationPeriod | { month: string }): Promise<TrainerCalculationRow[]> => {
     const response = await api.get('/api/owner/calculations/trainers', {
-      params: { date_from: period.date_from, date_to: period.date_to },
+      params: 'month' in period
+        ? { month: period.month }
+        : { date_from: period.date_from, date_to: period.date_to },
     });
     return response.data;
   },

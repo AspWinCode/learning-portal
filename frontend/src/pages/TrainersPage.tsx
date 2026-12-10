@@ -25,7 +25,8 @@ import {
   Checkbox,
 } from '@mui/material';
 import { Add as AddIcon, Person as PersonIcon } from '@mui/icons-material';
-import { usersApi, groupsApi, salesApi, adminToolsApi, rolesApi } from '../services/api';
+import { usersApi, groupsApi, salesApi, adminToolsApi, rolesApi, ownerCalculationsApi } from '../services/api';
+import type { TrainerCalculationRow } from '../services/api';
 import {
   User,
   Group,
@@ -185,6 +186,7 @@ const TrainersPage: React.FC = () => {
   const [trainers, setTrainers] = useState<User[]>([]);
   const [trainerRoles, setTrainerRoles] = useState<Role[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
+  const [monthlyTrainerTotals, setMonthlyTrainerTotals] = useState<Record<number, TrainerCalculationRow>>({});
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
   const [newTrainer, setNewTrainer] = useState({
@@ -226,6 +228,14 @@ const TrainersPage: React.FC = () => {
   useEffect(() => {
     loadTrainers();
     loadGroups();
+    if (canViewTrainerFinancials) {
+      const now = new Date();
+      const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      ownerCalculationsApi.getTrainers({
+        month,
+      }).then((rows) => setMonthlyTrainerTotals(Object.fromEntries(rows.map((row) => [row.trainer_id, row]))))
+        .catch(() => setMonthlyTrainerTotals({}));
+    }
     salesApi
       .listSalesCities(true)
       .then((list) => setCitiesList(list.map((c) => c.name).filter(Boolean)))
@@ -685,9 +695,8 @@ const TrainersPage: React.FC = () => {
               <TableCell>Количество групп</TableCell>
               {canViewTrainerFinancials && (
                 <>
-                  <TableCell>Ставка</TableCell>
-                  <TableCell>Занятий в месяц</TableCell>
-                  <TableCell>Оплата за месяц</TableCell>
+                  <TableCell>Занятий в месяце</TableCell>
+                  <TableCell>Начислено за месяц</TableCell>
                 </>
               )}
               <TableCell>Действия</TableCell>
@@ -696,9 +705,7 @@ const TrainersPage: React.FC = () => {
           <TableBody>
             {trainers.map((trainer, idx) => {
               const groupsCount = groups.filter((g) => g.trainer_id === trainer.id).length;
-              const rate = trainer.trainer_rate ?? 0;
-              const lessons = trainer.trainer_lessons ?? 0;
-              const monthPay = rate * lessons;
+              const monthlyTotals = monthlyTrainerTotals[trainer.id];
               return (
                 <TableRow key={trainer.id} hover onClick={() => openProfile(trainer)} sx={{ cursor: 'pointer' }}>
                   <TableCell>{idx + 1}</TableCell>
@@ -708,9 +715,12 @@ const TrainersPage: React.FC = () => {
                   <TableCell>{groupsCount}</TableCell>
                   {canViewTrainerFinancials && (
                     <>
-                      <TableCell>{rate ? `${rate.toLocaleString('ru-RU')} ₽` : '—'}</TableCell>
-                      <TableCell>{lessons || '—'}</TableCell>
-                      <TableCell>{monthPay ? `${monthPay.toLocaleString('ru-RU')} ₽` : '—'}</TableCell>
+                      <TableCell>
+                        {monthlyTotals
+                          ? [monthlyTotals.lessons_count ? `${monthlyTotals.lessons_count} занятий` : '', monthlyTotals.hours_count ? `${monthlyTotals.hours_count} ч` : ''].filter(Boolean).join(' / ') || '0'
+                          : '—'}
+                      </TableCell>
+                      <TableCell>{monthlyTotals ? `${monthlyTotals.total_payment.toLocaleString('ru-RU')} ₽` : '—'}</TableCell>
                     </>
                   )}
                   <TableCell>

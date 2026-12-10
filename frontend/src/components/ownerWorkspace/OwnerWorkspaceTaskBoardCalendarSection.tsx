@@ -111,6 +111,12 @@ function isTaskOverdue(task: OwnerWorkspaceTask): boolean {
   return new Date(task.deadline_at).getTime() < Date.now();
 }
 
+function addHourToTime(value: string): string {
+  const [hours, minutes] = value.slice(0, 5).split(':').map(Number);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return '11:00';
+  return `${String(Math.min(23, hours + 1)).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
 export function OwnerWorkspaceTaskBoardCalendarSection({
   taskViewMode,
   tasks,
@@ -142,6 +148,7 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
   const [zoneStart, setZoneStart] = React.useState('09:00');
   const [zoneEnd, setZoneEnd] = React.useState('13:00');
   const [zoneColor, setZoneColor] = React.useState('#4F46E5');
+  const [zoneEditing, setZoneEditing] = React.useState<OwnerWorkspaceWorkZone | null>(null);
   const [zoneSaving, setZoneSaving] = React.useState(false);
   const [zoneError, setZoneError] = React.useState('');
   const [selectedZone, setSelectedZone] = React.useState('');
@@ -150,10 +157,12 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
   const [meetingTitle, setMeetingTitle] = React.useState('');
   const [meetingDate, setMeetingDate] = React.useState(format(new Date(), 'yyyy-MM-dd'));
   const [meetingTime, setMeetingTime] = React.useState('10:00');
+  const [meetingEndTime, setMeetingEndTime] = React.useState('11:00');
   const [meetingType, setMeetingType] = React.useState<'online' | 'offline'>('online');
   const [meetingPlace, setMeetingPlace] = React.useState('');
   const [meetingEditing, setMeetingEditing] = React.useState<OwnerWorkspaceMeeting | null>(null);
   const [meetingPreviousId, setMeetingPreviousId] = React.useState<number | null>(null);
+  const [meetingError, setMeetingError] = React.useState('');
   const [contextMenu, setContextMenu] = React.useState<{ mouseX: number; mouseY: number; event: CalendarTimeEvent } | null>(null);
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const [historyLoading, setHistoryLoading] = React.useState(false);
@@ -246,9 +255,11 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
     setMeetingDate(date);
     setMeetingTitle('');
     setMeetingTime('10:00');
+    setMeetingEndTime('11:00');
     setMeetingType('online');
     setMeetingPlace('');
     setMeetingPreviousId(null);
+    setMeetingError('');
     setMeetingDialogOpen(true);
   };
   const openMeetingFromEvent = (event: CalendarTimeEvent) => {
@@ -262,18 +273,25 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
     setMeetingDate(meeting.meeting_date);
     setMeetingTitle(meeting.title);
     setMeetingTime(String(meeting.meeting_time || '').slice(0, 5));
+    setMeetingEndTime(String(meeting.end_time || addHourToTime(String(meeting.meeting_time || '10:00'))).slice(0, 5));
     setMeetingType(meeting.meeting_type === 'offline' ? 'offline' : 'online');
     setMeetingPlace(meeting.meeting_type === 'offline' ? (meeting.address || '') : (meeting.online_url || ''));
+    setMeetingError('');
     setMeetingDialogOpen(true);
   };
   const saveMeeting = async () => {
-    if (!meetingTitle.trim() || !meetingDate || !meetingTime) return;
+    if (!meetingTitle.trim() || !meetingDate || !meetingTime || !meetingEndTime) return;
+    if (meetingEndTime <= meetingTime) {
+      setMeetingError('Время окончания должно быть позже времени начала.');
+      return;
+    }
     setMeetingSaving(true);
     try {
       const payload = {
         title: meetingTitle.trim(),
         meeting_date: meetingDate,
         meeting_time: meetingTime,
+        end_time: meetingEndTime,
         meeting_type: meetingType,
         ...(meetingType === 'offline' ? { address: meetingPlace.trim() || null } : { online_url: meetingPlace.trim() || null }),
       ...(meetingPreviousId ? { previous_meeting_id: meetingPreviousId } : {}),
@@ -392,14 +410,52 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
     setZoneSaving(true);
     setZoneError('');
     try {
-      const saved = await ownerWorkspaceApi.createWorkZone({ name, color: zoneColor, weekday: Number(zoneWeekday), start_time: zoneStart, end_time: zoneEnd });
-      onZonesChange([...zones, saved]);
+      const saved = zoneEditing
+        ? await ownerWorkspaceApi.updateWorkZone(zoneEditing.id, { name, color: zoneColor, weekday: Number(zoneWeekday), start_time: zoneStart, end_time: zoneEnd })
+        : await ownerWorkspaceApi.createWorkZone({ name, color: zoneColor, weekday: Number(zoneWeekday), start_time: zoneStart, end_time: zoneEnd });
+      onZonesChange(zoneEditing ? zones.map((zone) => zone.id === saved.id ? saved : zone) : [...zones, saved]);
       setSelectedZone(name);
       setZoneName('');
       setZoneColor('#4F46E5');
       setZoneDialogOpen(false);
+      setZoneEditing(null);
     } catch {
       setZoneError('Не удалось сохранить зону. Попробуйте ещё раз.');
+    } finally {
+      setZoneSaving(false);
+    }
+  };
+  const openZoneCreateDialog = () => {
+    setZoneEditing(null);
+    setZoneName('');
+    setZoneWeekday('0');
+    setZoneStart('09:00');
+    setZoneEnd('13:00');
+    setZoneColor('#4F46E5');
+    setZoneError('');
+    setZoneDialogOpen(true);
+  };
+  const openZoneEditDialog = (zone: OwnerWorkspaceWorkZone) => {
+    setZoneEditing(zone);
+    setZoneName(zone.name);
+    setZoneWeekday(String(zone.weekday));
+    setZoneStart(String(zone.start_time).slice(0, 5));
+    setZoneEnd(String(zone.end_time).slice(0, 5));
+    setZoneColor(zone.color);
+    setZoneError('');
+    setZoneDialogOpen(true);
+  };
+  const deleteZone = async () => {
+    if (!zoneEditing || !window.confirm(`Удалить зону «${zoneEditing.name}»?`)) return;
+    setZoneSaving(true);
+    try {
+      await ownerWorkspaceApi.deleteWorkZone(zoneEditing.id);
+      onZonesChange(zones.filter((zone) => zone.id !== zoneEditing.id));
+      if (selectedZone === zoneEditing.name) setSelectedZone('');
+      setZoneDialogOpen(false);
+      setZoneEditing(null);
+    } catch {
+      setZoneError('Не удалось удалить зону. Попробуйте ещё раз.');
     } finally {
       setZoneSaving(false);
     }
@@ -508,8 +564,7 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
       });
       (meetingsByDay.get(key) || []).forEach((meeting) => {
         const start = String(meeting.meeting_time || '').slice(0, 5);
-        const [hour, minute] = start.split(':').map(Number);
-        const end = `${String(Math.min(23, hour + 1)).padStart(2, '0')}:${String(minute || 0).padStart(2, '0')}`;
+        const end = String(meeting.end_time || addHourToTime(start)).slice(0, 5);
         add(key, { id: `meeting-${meeting.id}`, title: meeting.title, startTime: start, endTime: end, tone: 'meeting', source: meeting, onClick: () => openMeetingEditDialog(meeting) });
       });
       (recurringSlotsByDay.get(key) || []).forEach((slot) => add(key, {
@@ -586,7 +641,7 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
             <MenuItem value="">{activeZone ? `Текущая: ${activeZone.name}` : 'Все зоны'}</MenuItem>
             {zones.map((zone) => <MenuItem key={zone.id} value={zone.name}>{zone.name} · {weekdaysShort[zone.weekday]} {zone.start_time}–{zone.end_time}</MenuItem>)}
           </TextField>
-          <Button size="small" startIcon={<AddIcon />} variant="outlined" onClick={() => setZoneDialogOpen(true)}>Добавить зону</Button>
+          <Button size="small" startIcon={<AddIcon />} variant="outlined" onClick={openZoneCreateDialog}>Добавить зону</Button>
           {canCreateMeeting && <Button size="small" startIcon={<EventIcon />} variant="contained" onClick={() => openMeetingDialog()}>Встреча</Button>}
         </Stack>
         {zoneError && <Typography color="error" variant="body2" sx={{ mb: 1 }}>{zoneError}</Typography>}
@@ -600,7 +655,7 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
               return <Box key={key} sx={{ minHeight: 100, border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 0.5, bgcolor: inMonth ? 'background.paper' : 'action.hover', opacity: inMonth ? 1 : 0.65 }}>
                 <Typography variant="caption" sx={{ fontWeight: isToday(day) ? 700 : 500, color: isToday(day) ? 'primary.main' : 'text.primary' }}>{format(day, 'd')}</Typography>
                 <Stack spacing={0.5} sx={{ mt: 0.5, minWidth: 0 }}>
-                  {(zonesByDay.get(key) || []).map((zone) => <Tooltip key={`zone-${zone.id}`} arrow title={`Зона: ${zone.name} · ${zone.start_time}–${zone.end_time}`}><Chip size="small" label={`${zone.start_time}–${zone.end_time} ${zone.name}`} sx={{ height: 24, maxWidth: '100%', justifyContent: 'flex-start', border: '1px solid', borderColor: zone.color, color: zone.color, bgcolor: `${zone.color}18`, '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }} /></Tooltip>)}
+                  {(zonesByDay.get(key) || []).map((zone) => <Tooltip key={`zone-${zone.id}`} arrow title={`Зона: ${zone.name} · ${zone.start_time}–${zone.end_time}. Нажмите для редактирования`}><Chip size="small" clickable onClick={() => openZoneEditDialog(zone)} label={`${zone.start_time}–${zone.end_time} ${zone.name}`} sx={{ height: 24, maxWidth: '100%', justifyContent: 'flex-start', border: '1px solid', borderColor: zone.color, color: zone.color, bgcolor: `${zone.color}18`, '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }} /></Tooltip>)}
                   {(timeGridEventsByDay.get(key) || []).map((event) => <Chip key={event.id} size="small" variant="outlined" label={`${event.startTime} ${event.title}`} onClick={event.onClick} onContextMenu={(mouseEvent) => { if (!event.source) return; mouseEvent.preventDefault(); setContextMenu({ mouseX: mouseEvent.clientX + 2, mouseY: mouseEvent.clientY - 6, event }); }} sx={{ height: 24, maxWidth: '100%', justifyContent: 'flex-start', borderColor: toneStyles[event.tone].borderColor, color: toneStyles[event.tone].color, bgcolor: toneStyles[event.tone].backgroundColor, '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }} />)}
                 </Stack>
               </Box>;
@@ -627,7 +682,7 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
                       const end = Math.max(start + 15, Math.min(1440, timeToMinutes(zone.end_time)));
                       const top = (start / 15) * 24;
                       const height = Math.max(24, ((end - start) / 15) * 24 - 2);
-                      return <Tooltip key={`zone-${zone.id}`} arrow title={`Зона: ${zone.name} · ${zone.start_time}–${zone.end_time}`}><Box sx={{ position: 'absolute', top, height, left: 1, right: 1, overflow: 'hidden', p: 0.75, border: '1px solid', borderColor: zone.color, borderRadius: 0.75, bgcolor: `${zone.color}18`, color: zone.color, pointerEvents: 'auto', zIndex: 0 }}><Typography variant="caption" sx={{ display: 'block', fontWeight: 700, lineHeight: 1.2 }}>{zone.name}</Typography><Typography variant="caption" sx={{ display: 'block', lineHeight: 1.2 }}>{zone.start_time}–{zone.end_time}</Typography></Box></Tooltip>;
+                      return <Tooltip key={`zone-${zone.id}`} arrow title={`Зона: ${zone.name} · ${zone.start_time}–${zone.end_time}. Нажмите для редактирования`}><Box onClick={(event) => { event.stopPropagation(); openZoneEditDialog(zone); }} sx={{ position: 'absolute', top, height, left: 1, right: 1, overflow: 'hidden', p: 0.75, border: '1px solid', borderColor: zone.color, borderRadius: 0.75, bgcolor: `${zone.color}18`, color: zone.color, cursor: 'pointer', pointerEvents: 'auto', zIndex: 0 }}><Typography variant="caption" sx={{ display: 'block', fontWeight: 700, lineHeight: 1.2 }}>{zone.name}</Typography><Typography variant="caption" sx={{ display: 'block', lineHeight: 1.2 }}>{zone.start_time}–{zone.end_time}</Typography></Box></Tooltip>;
                     })}
                     {events.map((event, index) => {
                       const start = Math.max(0, Math.min(1439, timeToMinutes(event.startTime)));
@@ -689,7 +744,7 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
         <DialogActions><Button onClick={() => setTaskDialogOpen(false)}>Отмена</Button><Button variant="contained" onClick={() => void saveTaskFromEvent()} disabled={taskSaving || !taskTitle.trim()}>Создать</Button></DialogActions>
       </Dialog>
       <Dialog open={zoneDialogOpen} onClose={() => setZoneDialogOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle>Новая зона работы</DialogTitle>
+        <DialogTitle>{zoneEditing ? 'Редактировать зону работы' : 'Новая зона работы'}</DialogTitle>
         <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 2 }}>
           <TextField autoFocus size="small" label="Название зоны" placeholder="Продажи" value={zoneName} onChange={(e) => setZoneName(e.target.value)} />
           <TextField select size="small" label="День недели" value={zoneWeekday} onChange={(e) => setZoneWeekday(e.target.value)}>
@@ -705,8 +760,9 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setZoneDialogOpen(false)}>Отмена</Button>
-          <Button variant="contained" onClick={() => void addZone()} disabled={!zoneName.trim() || zoneSaving}>{zoneSaving ? 'Сохранение…' : 'Создать'}</Button>
+          {zoneEditing && <Button color="error" onClick={() => void deleteZone()} disabled={zoneSaving}>Удалить</Button>}
+          <Button onClick={() => { setZoneDialogOpen(false); setZoneEditing(null); }}>Отмена</Button>
+          <Button variant="contained" onClick={() => void addZone()} disabled={!zoneName.trim() || zoneSaving}>{zoneSaving ? 'Сохранение…' : zoneEditing ? 'Сохранить' : 'Создать'}</Button>
         </DialogActions>
       </Dialog>
       <Dialog open={meetingDialogOpen} onClose={() => setMeetingDialogOpen(false)} maxWidth="xs" fullWidth>
@@ -715,8 +771,10 @@ export function OwnerWorkspaceTaskBoardCalendarSection({
           <TextField autoFocus required label="Название" value={meetingTitle} onChange={(e) => setMeetingTitle(e.target.value)} />
           <Stack direction="row" spacing={1}>
             <TextField required type="date" label="Дата" value={meetingDate} onChange={(e) => setMeetingDate(e.target.value)} InputLabelProps={{ shrink: true }} fullWidth />
-            <TextField required type="time" label="Время" value={meetingTime} onChange={(e) => setMeetingTime(e.target.value)} InputLabelProps={{ shrink: true }} fullWidth />
+            <TextField required type="time" label="С" value={meetingTime} onChange={(e) => { setMeetingTime(e.target.value); setMeetingError(''); }} InputLabelProps={{ shrink: true }} fullWidth />
+            <TextField required type="time" label="До" value={meetingEndTime} onChange={(e) => { setMeetingEndTime(e.target.value); setMeetingError(''); }} InputLabelProps={{ shrink: true }} fullWidth />
           </Stack>
+          {meetingError && <Typography color="error" variant="body2">{meetingError}</Typography>}
           <TextField select label="Формат" value={meetingType} onChange={(e) => setMeetingType(e.target.value as 'online' | 'offline')}>
             <MenuItem value="online">Онлайн</MenuItem>
             <MenuItem value="offline">Офлайн</MenuItem>

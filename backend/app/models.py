@@ -3260,6 +3260,7 @@ class OwnerWorkspaceMeeting(Base):
     next_steps = Column(Text, nullable=True)
     meeting_date = Column(Date, nullable=False, index=True)
     meeting_time = Column(Time, nullable=False)
+    end_time = Column(Time, nullable=False)
     status = Column(String(32), nullable=False, server_default="planned", index=True)
     responsible_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     project_id = Column(Integer, ForeignKey("owner_workspace_projects.id", ondelete="SET NULL"), nullable=True, index=True)

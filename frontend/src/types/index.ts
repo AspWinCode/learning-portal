@@ -1993,6 +1993,7 @@ export interface OwnerWorkspaceMeeting {
   next_steps?: string | null;
   meeting_date: string;
   meeting_time: string;
+  end_time: string;
   status: OwnerWorkspaceMeetingStatus;
   responsible_user_id?: number | null;
   responsible_user_name?: string | null;

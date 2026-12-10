@@ -400,6 +400,7 @@ export const ownerWorkspaceApi = {
     title: string;
     meeting_date: string;
     meeting_time: string;
+    end_time?: string;
     responsible_user_id?: number | null;
     project_id?: number | null;
     contact_ids?: number[];
@@ -424,6 +425,7 @@ export const ownerWorkspaceApi = {
       title: string;
       meeting_date: string;
       meeting_time: string;
+      end_time?: string;
       status: string;
       responsible_user_id: number | null;
       project_id: number | null;

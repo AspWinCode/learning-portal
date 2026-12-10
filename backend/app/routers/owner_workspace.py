@@ -1054,6 +1054,7 @@ def _meeting_to_response(db: Session, meeting: OwnerWorkspaceMeeting) -> OwnerWo
         next_steps=meeting.next_steps,
         meeting_date=meeting.meeting_date,
         meeting_time=meeting.meeting_time,
+        end_time=meeting.end_time,
         status=meeting.status,
         responsible_user_id=meeting.responsible_user_id,
         responsible_user_name=responsible_user_name,
@@ -1407,6 +1408,11 @@ async def create_meeting(
     ctx: OwnerWorkspaceAccessContext = Depends(get_owner_workspace_access),
 ):
     assert_full_workspace(ctx)
+    end_time = payload.end_time
+    if end_time is None:
+        end_time = (datetime.combine(payload.meeting_date, payload.meeting_time) + timedelta(hours=1)).time()
+    if end_time <= payload.meeting_time:
+        raise HTTPException(status_code=400, detail="Время окончания должно быть позже времени начала")
     _assert_meeting_refs_visible(db, ctx, project_id=payload.project_id, contact_ids=payload.contact_ids)
     row = OwnerWorkspaceMeeting(
         title=payload.title.strip(),
@@ -1415,6 +1421,7 @@ async def create_meeting(
         next_steps=payload.next_steps,
         meeting_date=payload.meeting_date,
         meeting_time=payload.meeting_time,
+        end_time=end_time,
         status="planned",
         responsible_user_id=payload.responsible_user_id,
         project_id=payload.project_id,
@@ -1461,6 +1468,12 @@ async def update_meeting(
     if not row:
         raise HTTPException(status_code=404, detail="Встреча не найдена")
     data = payload.model_dump(exclude_unset=True)
+    if "meeting_time" in data and "end_time" not in data:
+        data["end_time"] = (datetime.combine(row.meeting_date, data["meeting_time"]) + timedelta(hours=1)).time()
+    if "end_time" in data:
+        meeting_time = data.get("meeting_time", row.meeting_time)
+        if data["end_time"] <= meeting_time:
+            raise HTTPException(status_code=400, detail="Время окончания должно быть позже времени начала")
     _assert_meeting_refs_visible(db, ctx, project_id=data.get("project_id"), contact_ids=data.get("contact_ids"))
     contact_ids = data.pop("contact_ids", None)
     participant_user_ids = data.pop("participant_user_ids", None)

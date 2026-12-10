@@ -877,6 +877,7 @@ class OwnerWorkspaceMeetingBase(BaseModel):
     title: str
     meeting_date: date
     meeting_time: time
+    end_time: Optional[time] = None
     responsible_user_id: Optional[int] = None
     project_id: Optional[int] = None
     contact_ids: List[int] = Field(default_factory=list)
@@ -902,6 +903,7 @@ class OwnerWorkspaceMeetingUpdate(BaseModel):
     title: Optional[str] = None
     meeting_date: Optional[date] = None
     meeting_time: Optional[time] = None
+    end_time: Optional[time] = None
     status: Optional[OwnerWorkspaceMeetingStatus] = None
     responsible_user_id: Optional[int] = None
     project_id: Optional[int] = None
@@ -923,6 +925,7 @@ class OwnerWorkspaceMeetingUpdate(BaseModel):
 class OwnerWorkspaceMeetingRescheduleRequest(BaseModel):
     meeting_date: date
     meeting_time: time
+    end_time: Optional[time] = None
     reason: Optional[str] = None
 
 
@@ -947,6 +950,7 @@ class OwnerWorkspaceMeetingResponse(BaseModel):
     next_steps: Optional[str] = None
     meeting_date: date
     meeting_time: time
+    end_time: time
     status: str
     responsible_user_id: Optional[int] = None
     responsible_user_name: Optional[str] = None

@@ -137,7 +137,10 @@ const HtmlLessonEmbed = Node.create({
         src,
         title: 'HTML-лекция',
         loading: 'lazy',
-        sandbox: 'allow-downloads',
+        // The HTML lives on codelab.tirskix.space while the portal is on
+        // tirskix.space. Keep its origin separate from the parent, but allow
+        // same-origin download links inside the lesson to honor `download`.
+        sandbox: 'allow-same-origin allow-downloads',
         referrerpolicy: 'no-referrer',
       },
     ]];

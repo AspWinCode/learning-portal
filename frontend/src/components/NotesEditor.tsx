@@ -109,6 +109,41 @@ const VideoEmbed = Node.create({
   },
 });
 
+// Встроенная HTML-лекция из закрытого uploads-каталога Codelab. В редакторе
+// и у ученика это настоящая страница в sandboxed iframe, а не ссылка/текст.
+const HtmlLessonEmbed = Node.create({
+  name: 'htmlLessonEmbed',
+  group: 'block',
+  atom: true,
+  draggable: true,
+  addAttributes() { return { src: { default: null } }; },
+  parseHTML() {
+    return [{
+      tag: 'div.html-lesson-embed',
+      getAttrs: (el) => ({ src: (el as HTMLElement).querySelector('iframe')?.getAttribute('src') || null }),
+    }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    const src = String(HTMLAttributes.src || '');
+    let allowed = false;
+    try {
+      const url = new URL(src);
+      allowed = url.protocol === 'https:' && url.origin === 'https://codelab.tirskix.space' &&
+        /^\/uploads\/lesson-[a-z0-9-]+\.html$/i.test(url.pathname);
+    } catch { /* invalid src */ }
+    if (!allowed) return ['p', {}, 'HTML-лекция не загружена: ссылка не прошла проверку.'];
+    return ['div', { class: 'html-lesson-embed' }, [
+      'iframe', {
+        src,
+        title: 'HTML-лекция',
+        loading: 'lazy',
+        sandbox: 'allow-downloads',
+        referrerpolicy: 'no-referrer',
+      },
+    ]];
+  },
+});
+
 // ─── Custom FontSize extension (no official v2 package) ──────────────────────
 const FontSize = Extension.create({
   name: 'fontSize',
@@ -177,6 +212,8 @@ const EDITOR_STYLES = {
   '.notes-editor .ProseMirror .video-embed': { position: 'relative', width: '100%', maxWidth: 480, aspectRatio: '16 / 9', margin: '0.5rem 0', border: '2px solid transparent', borderRadius: '6px' },
   '.notes-editor .ProseMirror .video-embed.ProseMirror-selectednode': { borderColor: '#7c3aed' },
   '.notes-editor .ProseMirror .video-embed iframe': { position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0, borderRadius: '4px', pointerEvents: 'none' },
+  '.notes-editor .ProseMirror .html-lesson-embed': { width: '100%', margin: '0.75rem 0', border: '1px solid #e8e2f1', borderRadius: '10px', overflow: 'hidden', background: '#f7f5fc' },
+  '.notes-editor .ProseMirror .html-lesson-embed iframe': { display: 'block', width: '100%', height: 'min(65vh, 900px)', minHeight: 560, border: 0, background: '#f7f5fc' },
   '.notes-editor .ProseMirror table': { borderCollapse: 'collapse', width: '100%', margin: '0.5rem 0' },
   '.notes-editor .ProseMirror td, .notes-editor .ProseMirror th': { border: '1px solid #e0e0e0', padding: '6px 10px', minWidth: 60 },
   '.notes-editor .ProseMirror th': { background: '#f5f5f5', fontWeight: 600 },
@@ -285,6 +322,7 @@ const NotesEditor: React.FC<NotesEditorProps> = ({
       TableHeader,
       TableCell,
       VideoEmbed,
+      HtmlLessonEmbed,
     ],
     content: value || '',
     onUpdate: ({ editor: ed }) => {

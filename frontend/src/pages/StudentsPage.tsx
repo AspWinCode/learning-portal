@@ -986,11 +986,9 @@ const StudentsPage: React.FC = () => {
   const isIndividualStudent = (student: Student): boolean =>
     isInIndividualGroup(student) || individualFormatStudentIds.has(student.id);
 
-  // Для сводной карточки «Не в группе» индивидуальные и грантовые ученики
-  // считаются отдельными от обычного группового набора, даже если технически
-  // у них есть привязка к специальной группе.
-  const isOutsideRegularGroup = (student: Student): boolean =>
-    student.status === 'archived' || student.in_group === false || isIndividualStudent(student) || grantStudentIds.has(student.id);
+  // «Не в группе» — только ученики, у которых нет привязки к группе.
+  // Индивидуальный формат и грант сами по себе не означают отсутствие группы.
+  const isOutsideRegularGroup = (student: Student): boolean => student.in_group === false;
 
   const filteredStudents = useMemo(() => {
     let list = students;

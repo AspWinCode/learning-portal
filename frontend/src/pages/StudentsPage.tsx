@@ -987,8 +987,9 @@ const StudentsPage: React.FC = () => {
     isInIndividualGroup(student) || individualFormatStudentIds.has(student.id);
 
   // «Не в группе» — только ученики, у которых нет привязки к группе.
-  // Индивидуальный формат и грант сами по себе не означают отсутствие группы.
-  const isOutsideRegularGroup = (student: Student): boolean => student.in_group === false;
+  // Учитываем только активные группы, которые отображаются в списке групп.
+  const isOutsideRegularGroup = (student: Student): boolean =>
+    !groups.some((group) => group.students?.some((member) => member.id === student.id));
 
   const filteredStudents = useMemo(() => {
     let list = students;
@@ -1288,7 +1289,7 @@ const StudentsPage: React.FC = () => {
           <Grid container spacing={1} sx={{ mb: 2 }}>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Typography variant="body2" color="text.secondary">Активные</Typography><Typography variant="h6">{studentsMetrics.active}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer' }}><Typography variant="body2" color="text.secondary">Архив</Typography><Typography variant="h6">{studentsMetrics.archived}</Typography></Paper></Grid>
-            <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: quickFilterNoGroup ? 'action.selected' : undefined }} onClick={() => setQuickFilterNoGroup((v) => { const next = !v; if (next) setStatusFilter('all'); return next; })}><Typography variant="body2" color="text.secondary">Не в группе</Typography><Typography variant="h6">{studentsMetrics.notInGroup}</Typography></Paper></Grid>
+            <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: quickFilterNoGroup ? 'action.selected' : undefined }} onClick={() => setQuickFilterNoGroup((v) => !v)}><Typography variant="body2" color="text.secondary">Не в группе</Typography><Typography variant="h6">{studentsMetrics.notInGroup}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: quickFilterFromLead ? 'action.selected' : undefined }} onClick={() => setQuickFilterFromLead((v) => !v)}><Typography variant="body2" color="text.secondary">Из лидов</Typography><Typography variant="h6">{studentsMetrics.fromLeads}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Typography variant="body2" color="text.secondary">Индивидуальные</Typography><Typography variant="h6">{studentsMetrics.individual}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Typography variant="body2" color="text.secondary">По гранту</Typography><Typography variant="h6">{studentsMetrics.onGrant}</Typography></Paper></Grid>
@@ -1349,7 +1350,7 @@ const StudentsPage: React.FC = () => {
                 ))}
               </Select>
             </FormControl>
-            <FormControlLabel control={<Checkbox checked={quickFilterNoGroup} onChange={(e) => { const checked = e.target.checked; setQuickFilterNoGroup(checked); if (checked) setStatusFilter('all'); }} />} label="Только без группы" />
+            <FormControlLabel control={<Checkbox checked={quickFilterNoGroup} onChange={(e) => setQuickFilterNoGroup(e.target.checked)} />} label="Только без группы" />
             <FormControlLabel control={<Checkbox checked={quickFilterFromLead} onChange={(e) => setQuickFilterFromLead(e.target.checked)} />} label="Только из лидов" />
             <Button size="small" onClick={() => { setQuickFilterNoGroup(false); setQuickFilterFromLead(false); setGroupFilter(''); setTrainerFilter(''); setProgramFilter(''); setStatusFilter('all'); setTypeFilter(''); setSearchQuery(''); }}>Сбросить фильтры</Button>
           </FilterPanel>
@@ -1387,7 +1388,7 @@ const StudentsPage: React.FC = () => {
                 {filteredStudents.map((student, index) => {
                   const studentGroup = getStudentGroup(student);
                   const fromLead = !!student.from_lead_id;
-                  const notInGroup = student.in_group === false;
+                  const notInGroup = isOutsideRegularGroup(student);
                   const isIndividual = isIndividualStudent(student);
                   const onGrant = grantStudentIds.has(student.id);
                   const activePrograms = (student.programs || []).filter((p) => p.status === 'active');

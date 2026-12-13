@@ -113,7 +113,6 @@ const StudentsPage: React.FC = () => {
   const [parents, setParents] = useState<User[]>([]);
   const [trainers, setTrainers] = useState<User[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
-  const [groupsLoaded, setGroupsLoaded] = useState(false);
   const [programs, setPrograms] = useState<Program[]>([]);
   const [abonements, setAbonements] = useState<Abonement[]>([]);
   const [accountsDialogOpen, setAccountsDialogOpen] = useState(false);
@@ -491,7 +490,6 @@ const StudentsPage: React.FC = () => {
   };
 
   const loadGroups = async () => {
-    setGroupsLoaded(false);
     try {
       const data = await groupsApi.getAll();
       // Загружаем полную информацию о каждой группе, включая учеников
@@ -508,7 +506,6 @@ const StudentsPage: React.FC = () => {
           })
       );
       setGroups(groupsWithStudents);
-      setGroupsLoaded(true);
     } catch (err) {
       console.error('Ошибка загрузки групп', err);
     }
@@ -989,10 +986,8 @@ const StudentsPage: React.FC = () => {
   const isIndividualStudent = (student: Student): boolean =>
     isInIndividualGroup(student) || individualFormatStudentIds.has(student.id);
 
-  // «Не в группе» — только ученики, у которых нет привязки к группе.
-  // Учитываем только активные группы, которые отображаются в списке групп.
-  const isOutsideRegularGroup = (student: Student): boolean =>
-    !groups.some((group) => group.students?.some((member) => member.id === student.id));
+  // API сразу возвращает наличие ученика в активной группе.
+  const isOutsideRegularGroup = (student: Student): boolean => student.in_group === false;
 
   const filteredStudents = useMemo(() => {
     let list = students;
@@ -1292,7 +1287,7 @@ const StudentsPage: React.FC = () => {
           <Grid container spacing={1} sx={{ mb: 2 }}>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Typography variant="body2" color="text.secondary">Активные</Typography><Typography variant="h6">{studentsMetrics.active}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer' }}><Typography variant="body2" color="text.secondary">Архив</Typography><Typography variant="h6">{studentsMetrics.archived}</Typography></Paper></Grid>
-            <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: quickFilterNoGroup ? 'action.selected' : undefined }} onClick={() => setQuickFilterNoGroup((v) => !v)}><Typography variant="body2" color="text.secondary">Не в группе</Typography><Typography variant="h6">{groupsLoaded ? studentsMetrics.notInGroup : '…'}</Typography></Paper></Grid>
+            <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: quickFilterNoGroup ? 'action.selected' : undefined }} onClick={() => setQuickFilterNoGroup((v) => !v)}><Typography variant="body2" color="text.secondary">Не в группе</Typography><Typography variant="h6">{studentsMetrics.notInGroup}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: quickFilterFromLead ? 'action.selected' : undefined }} onClick={() => setQuickFilterFromLead((v) => !v)}><Typography variant="body2" color="text.secondary">Из лидов</Typography><Typography variant="h6">{studentsMetrics.fromLeads}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Typography variant="body2" color="text.secondary">Индивидуальные</Typography><Typography variant="h6">{studentsMetrics.individual}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Typography variant="body2" color="text.secondary">По гранту</Typography><Typography variant="h6">{studentsMetrics.onGrant}</Typography></Paper></Grid>

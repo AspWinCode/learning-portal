@@ -234,13 +234,25 @@ def _serialize_students(db: Session, students: List[Student]) -> List[StudentRes
 
     display_names = get_students_display_names(db, [student.id for student in unique_students])
     card_parent_info = get_students_card_parent_info(db, [student.id for student in unique_students])
+    active_group_student_ids = {
+        student_id
+        for (student_id,) in db.query(GroupStudent.student_id)
+        .join(Group, Group.id == GroupStudent.group_id)
+        .filter(
+            GroupStudent.student_id.in_([student.id for student in unique_students]),
+            GroupStudent.left_at.is_(None),
+            Group.status == "active",
+        )
+        .distinct()
+        .all()
+    }
     return [
         StudentResponse(
             **_apply_card_parent_display(
                 {
                     **StudentResponse.model_validate(student).model_dump(),
                     "full_name": display_names.get(student.id, student.full_name),
-                    "in_group": any(getattr(group_student, "left_at", None) is None for group_student in (student.group_students or [])),
+                    "in_group": student.id in active_group_student_ids,
                 },
                 card_parent_info.get(student.id),
             )
@@ -882,22 +894,7 @@ async def read_students(
             students.append(s)
     if not students:
         return []
-    # Pass pre-loaded students to avoid N+1 query
-    display_names = get_students_display_names(db, [s.id for s in students], students=students)
-    card_parent_info = get_students_card_parent_info(db, [s.id for s in students], students=students)
-    return [
-        StudentResponse(
-            **_apply_card_parent_display(
-                {
-                    **StudentResponse.model_validate(s).model_dump(),
-                    "full_name": display_names.get(s.id, s.full_name),
-                    "in_group": any(getattr(gs, "left_at", None) is None for gs in (s.group_students or [])),
-                },
-                card_parent_info.get(s.id),
-            )
-        )
-        for s in students
-    ]
+    return _serialize_students(db, students)
 
 
 @router.get("/attendance-summary")
@@ -998,7 +995,18 @@ async def read_student(
     # Проверка прав доступа
     _ensure_student_read_access(db, current_user, student)
     display_name = get_student_display_name(db, student)
-    in_group = any(getattr(gs, "left_at", None) is None for gs in (student.group_students or []))
+    in_group = student.id in {
+        student_id
+        for (student_id,) in db.query(GroupStudent.student_id)
+        .join(Group, Group.id == GroupStudent.group_id)
+        .filter(
+            GroupStudent.student_id == student.id,
+            GroupStudent.left_at.is_(None),
+            Group.status == "active",
+        )
+        .distinct()
+        .all()
+    }
     card_parent_info = get_students_card_parent_info(db, [student.id]).get(student.id)
     return StudentResponse(
         **_apply_card_parent_display(

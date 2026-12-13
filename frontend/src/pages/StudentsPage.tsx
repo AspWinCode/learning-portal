@@ -1027,6 +1027,20 @@ const StudentsPage: React.FC = () => {
     return { active, archived, notInGroup, fromLeads, individual, onGrant };
   }, [students, grantStudentIds, individualFormatStudentIds, groups]);
 
+  const clearStudentListFilters = () => {
+    setQuickFilterNoGroup(false);
+    setQuickFilterFromLead(false);
+    setGroupFilter('');
+    setTrainerFilter('');
+    setProgramFilter('');
+    setSearchQuery('');
+  };
+
+  const selectStudentMetricType = (type: 'grant' | 'individual') => {
+    clearStudentListFilters();
+    setTypeFilter((current) => current === type ? '' : type);
+  };
+
   const filteredParents = useMemo(() => {
     let list = parents.filter((p) => p.is_active !== false);
     const q = (parentSearch || '').trim().toLowerCase();
@@ -1286,11 +1300,11 @@ const StudentsPage: React.FC = () => {
 
           <Grid container spacing={1} sx={{ mb: 2 }}>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Typography variant="body2" color="text.secondary">Активные</Typography><Typography variant="h6">{studentsMetrics.active}</Typography></Paper></Grid>
-            <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer' }}><Typography variant="body2" color="text.secondary">Архив</Typography><Typography variant="h6">{studentsMetrics.archived}</Typography></Paper></Grid>
+            <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: statusFilter === 'archived' ? 'action.selected' : undefined }} onClick={() => { clearStudentListFilters(); setTypeFilter(''); setStatusFilter((current) => current === 'archived' ? 'active' : 'archived'); }}><Typography variant="body2" color="text.secondary">Архив</Typography><Typography variant="h6">{studentsMetrics.archived}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: quickFilterNoGroup ? 'action.selected' : undefined }} onClick={() => setQuickFilterNoGroup((v) => !v)}><Typography variant="body2" color="text.secondary">Не в группе</Typography><Typography variant="h6">{studentsMetrics.notInGroup}</Typography></Paper></Grid>
             <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: quickFilterFromLead ? 'action.selected' : undefined }} onClick={() => setQuickFilterFromLead((v) => !v)}><Typography variant="body2" color="text.secondary">Из лидов</Typography><Typography variant="h6">{studentsMetrics.fromLeads}</Typography></Paper></Grid>
-            <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Typography variant="body2" color="text.secondary">Индивидуальные</Typography><Typography variant="h6">{studentsMetrics.individual}</Typography></Paper></Grid>
-            <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1 }}><Typography variant="body2" color="text.secondary">По гранту</Typography><Typography variant="h6">{studentsMetrics.onGrant}</Typography></Paper></Grid>
+            <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: typeFilter === 'individual' ? 'action.selected' : undefined }} onClick={() => selectStudentMetricType('individual')}><Typography variant="body2" color="text.secondary">Индивидуальные</Typography><Typography variant="h6">{studentsMetrics.individual}</Typography></Paper></Grid>
+            <Grid item><Paper variant="outlined" sx={{ px: 1.5, py: 1, cursor: 'pointer', bgcolor: typeFilter === 'grant' ? 'action.selected' : undefined }} onClick={() => selectStudentMetricType('grant')}><Typography variant="body2" color="text.secondary">По гранту</Typography><Typography variant="h6">{studentsMetrics.onGrant}</Typography></Paper></Grid>
           </Grid>
 
           <FilterPanel>

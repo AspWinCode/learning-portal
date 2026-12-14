@@ -33,6 +33,7 @@ from app.routers.action_log import log_action
 from app.utils.phone import normalize_phone
 from app.services.student_activity import log_student_activity
 from app.services.student_account_finance import ensure_default_student_account
+from app.services.student_card_period import set_card_payment_dates_from_training_start
 from app.services.person_sync import sync_lead_person, sync_student_card_person, sync_user_person
 
 
@@ -213,6 +214,8 @@ def convert_lead_to_student(
         if student:
             return ConvertLeadToStudentResult(student_id=student.id, lead=lead)
 
+    conversion_date = utcnow().date()
+
     parent_email = (getattr(lead, "email", None) or "").strip().lower()
     if not parent_email:
         raise ValueError("У лида не указан email. Укажите email для конвертации в ученика.")
@@ -243,6 +246,9 @@ def convert_lead_to_student(
             .first()
         )
         if same_name:
+            if same_name.training_start_date is None:
+                same_name.training_start_date = conversion_date
+                set_card_payment_dates_from_training_start(db, same_name.id, conversion_date)
             lead.converted_to_student_id = same_name.id
             lead.status = LeadStatus.WON
             if lead.won_at is None:
@@ -276,10 +282,12 @@ def convert_lead_to_student(
         parent_id=parent_user.id,
         status=StudentStatus.ACTIVE,
         from_lead_id=lead.id,
+        training_start_date=conversion_date,
     )
     db.add(student)
     db.flush()
     ensure_default_student_account(db, student.id)
+    set_card_payment_dates_from_training_start(db, student.id, conversion_date)
     lead.converted_to_student_id = student.id
     lead.status = LeadStatus.WON
     if lead.won_at is None:

@@ -5234,3 +5234,45 @@ class LegoEventRegistration(Base):
     event = relationship("LegoEvent")
     student = relationship("LegoStudent")
 
+
+class AccountingProfile(Base):
+    __tablename__ = "accounting_profiles"
+    __table_args__ = (UniqueConstraint("owner_id", "inn", "year", name="uq_accounting_profile_year"),)
+
+    id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    inn = Column(String(12), nullable=False)
+    year = Column(Integer, nullable=False)
+    settings = Column(JSON, nullable=False)
+    revision = Column(Integer, nullable=False, default=1)
+    last_check = Column(Date, nullable=True)
+
+
+class AccountingTask(Base):
+    __tablename__ = "accounting_tasks"
+    __table_args__ = (UniqueConstraint("profile_id", "code", name="uq_accounting_task_code"),)
+
+    id = Column(Integer, primary_key=True)
+    profile_id = Column(Integer, ForeignKey("accounting_profiles.id"), nullable=False)
+    code = Column(String(100), nullable=False)
+    title = Column(String(180), nullable=False)
+    kind = Column(String(16), nullable=False)
+    channel = Column(String(16), nullable=False)
+    due = Column(Date, nullable=False, index=True)
+    reason = Column(Text, nullable=False)
+    state = Column(String(16), nullable=False, default="open")
+    amount = Column(Numeric(16, 2))
+    revision = Column(Integer, nullable=False, default=1)
+    active = Column(Boolean, nullable=False, default=True)
+
+
+class AccountingEvent(Base):
+    __tablename__ = "accounting_events"
+
+    id = Column(Integer, primary_key=True)
+    task_id = Column(Integer, ForeignKey("accounting_tasks.id"), nullable=False, index=True)
+    state = Column(String(16), nullable=False)
+    note = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    file_type = Column(String(4))
+    content = Column(LargeBinary)

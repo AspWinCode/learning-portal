@@ -874,6 +874,7 @@ function resolveOwnerWorkspaceTab(pathname: string, search: URLSearchParams): nu
 }
 
 const OWNER_WS_NOTIF_KIND_LABELS: Record<string, string> = {
+  accounting: 'Бухгалтерия',
   task_overdue: 'Просрочка',
   task_due_soon: 'Скоро дедлайн',
   task_assigned: 'Назначение',
@@ -5904,7 +5905,9 @@ const OwnerWorkspacePage: React.FC<OwnerWorkspacePageProps> = ({ initialTab, ini
                     }
                     setNotifAnchor(null);
                     void loadNotifications(80);
-                    if (n.task_id != null) {
+                    if (n.kind === 'accounting') {
+                      navigate('/owner/tax-calendar');
+                    } else if (n.task_id != null) {
                       await openSearchHitTask(n.task_id);
                     } else if (n.contact_id != null) {
                       await openNotificationComms(n.contact_id);

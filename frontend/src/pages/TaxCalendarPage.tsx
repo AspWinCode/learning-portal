@@ -1,603 +1,727 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Box,
   Button,
-  Card,
-  CardContent,
   Chip,
-  Checkbox,
-  CircularProgress,
   Divider,
-  FormControl,
-  FormControlLabel,
-  Grid,
-  InputLabel,
   LinearProgress,
   MenuItem,
-  Select,
+  Paper,
   Stack,
+  Tab,
+  Tabs,
   TextField,
   Typography,
 } from '@mui/material';
-import EventAvailableIcon from '@mui/icons-material/EventAvailable';
-import AccountBalanceIcon from '@mui/icons-material/AccountBalance';
-import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
-import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined';
+import {
+  Add,
+  CalendarTodayOutlined,
+  ChevronRight,
+  DownloadOutlined,
+  Refresh,
+  SettingsOutlined,
+} from '@mui/icons-material';
 import Layout from '../components/Layout';
 import { financeApi } from '../services/api';
-import type { FinanceLedgerBankRow } from '../types';
+import { api } from '../services/api/client';
+import { nextProfile, ProfileForm, TaskDetails, TaskForm } from './accounting/Forms';
+import { Money } from './accounting/Money';
+import {
+  Account,
+  Dashboard,
+  Profile,
+  Task,
+  dateLabel,
+  emptyProfile,
+  errorText,
+  exportCalendar,
+  fetchFile,
+  guides,
+  isDone,
+  kinds,
+  label,
+  money,
+  offset,
+  regimes,
+  states,
+} from './accounting/model';
 
-type Regime = 'usn' | 'osno' | 'psn';
-type TaxItem = { date: Date; title: string; detail: string; tone: 'primary' | 'warning' | 'success' | 'info' };
-type ChecklistStep = { id: string; title: string; detail: string };
-
-const regimeLabels: Record<Regime, string> = {
-  usn: 'УСН 6% (доходы)',
-  osno: 'ОСНО',
-  psn: 'Патент (ПСН)',
+const tabs = ['Сегодня', 'Календарь', 'Отчёты и требования', 'Деньги и сверка', 'Документы', 'Настройки'];
+const row = { direction: 'row' as const, alignItems: 'center', flexWrap: 'wrap' as const, gap: 1 };
+const panel = { p: { xs: 2, sm: 2.5 }, borderRadius: 3 };
+const legacy = () => {
+  const results: string[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i) || '';
+      if (!/^tax-(calendar-items|checklist):\d{4}:(usn|psn|osno)$/.test(key)) continue;
+      const [, year, regime] = key.split(':');
+      const list = JSON.parse(localStorage.getItem(key) || '[]');
+      if (Array.isArray(list))
+        for (const item of list) results.push(year + ' · ' + regimes[regime] + ' · ' + String(item));
+    }
+  } catch {
+    return ['Нет доступа к локальному хранилищу.'];
+  }
+  return results;
 };
 
-function dateAt(year: number, month: number, day: number): Date {
-  return new Date(year, month - 1, day);
+function Reference({ today }: { today: string }) {
+  return (
+    <Paper variant="outlined" sx={panel}>
+      <Typography variant="h6">Как сдавать через государственные сервисы</Typography>
+      <Typography variant="body2" color="text.secondary" mb={1}>
+        Выберите ведомство или документ. Перед отправкой проверьте период, полномочия и наличие средств
+        подписи без доплат. Доступность бесплатного сервиса НБО подтверждена до 1 июля 2027 года.
+      </Typography>
+      {Object.entries(guides)
+        .filter(([id]) => id !== 'internal')
+        .map(([id, g]) => (
+          <Box
+            key={id}
+            component="details"
+            sx={{
+              borderTop: 1,
+              borderColor: 'divider',
+              py: 1.5,
+              '& summary': { cursor: 'pointer', fontWeight: 600 },
+              '& li': { mt: 1 },
+            }}
+          >
+            <summary>{id === 'ens' ? 'ЕНС · ИП' : g.title}</summary>
+            <ol>
+              {g.steps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+            <Typography variant="body2" sx={{ mb: 1 }}>
+              {g.proof}
+            </Typography>
+            {g.url === 'https://service.nalog.ru/nbo/' && today >= '2027-07-01' ? (
+              <Alert severity="warning">Уточните, продлено ли действие сервиса.</Alert>
+            ) : (
+              <Button href={g.url} target="_blank" rel="noopener noreferrer">
+                {g.action} ↗
+              </Button>
+            )}
+            {id === 'stat' && (
+              <Button href="https://websbor.rosstat.gov.ru/online/" target="_blank" rel="noopener noreferrer">
+                Кабинет респондента ↗
+              </Button>
+            )}
+            {g.source && (
+              <Button href={g.source} target="_blank" rel="noopener noreferrer">
+                Основание ↗
+              </Button>
+            )}
+          </Box>
+        ))}
+    </Paper>
+  );
 }
 
-function formatDate(value: Date): string {
-  return value.toLocaleDateString('ru-RU', { day: '2-digit', month: 'long', year: 'numeric' });
-}
-
-function addDays(value: Date, days: number): Date {
-  const result = new Date(value);
-  result.setDate(result.getDate() + days);
-  return result;
-}
-
-function defaultFixedContribution(year: number): number {
-  if (year === 2026) return 57390;
-  if (year === 2025) return 53658;
-  return 0;
-}
-
-function defaultPatentCost(year: number): number {
-  // Черемхово, Иркутская область, 2026: дополнительное образование и репетиторство,
-  // без работников, полный календарный год.
-  if (year === 2026) return 29262;
-  return 0;
-}
-
-function getPatentItems(start: string, end: string, patentCost: number): TaxItem[] {
-  if (!start || !end) return [];
-  const startDate = new Date(`${start}T00:00:00`);
-  const endDate = new Date(`${end}T00:00:00`);
-  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate < startDate) return [];
-  const durationDays = Math.floor((endDate.getTime() - startDate.getTime()) / 86400000) + 1;
-  if (durationDays <= 150) {
-    return [{ date: endDate, title: 'Оплата патента', detail: '100% стоимости — ' + patentCost.toLocaleString('ru-RU') + ' ₽, не позднее окончания действия патента', tone: 'primary' }];
-  }
-  return [
-    { date: addDays(startDate, 89), title: '1-й платеж по патенту', detail: 'Не менее 1/3 стоимости — ' + (patentCost / 3).toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' ₽, в течение 90 дней с начала действия', tone: 'primary' },
-    { date: endDate, title: '2-й платеж по патенту', detail: 'Оставшиеся 2/3 — ' + (patentCost * 2 / 3).toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + ' ₽, не позднее окончания действия патента', tone: 'primary' },
-  ];
-}
-
-function buildItems(year: number, regime: Regime, patentStart: string, patentEnd: string, patentCost: number): TaxItem[] {
-  const next = year + 1;
-  const common: TaxItem[] = [
-    { date: dateAt(year, 12, 28), title: 'Фиксированные страховые взносы ИП', detail: 'За себя, в совокупном размере за расчетный год', tone: 'success' },
-    { date: dateAt(next, 7, 1), title: 'Дополнительный взнос 1%', detail: 'С дохода свыше 300 000 ₽ за предыдущий год', tone: 'success' },
-  ];
-  if (regime === 'usn') {
-    return [
-      { date: dateAt(year, 4, 28), title: 'Аванс по УСН за I квартал', detail: 'Уведомление об исчисленной сумме — до 27 апреля; уплата — до 28 апреля', tone: 'primary' },
-      { date: dateAt(year, 7, 28), title: 'Аванс по УСН за полугодие', detail: 'Уведомление — до 27 июля; уплата — до 28 июля', tone: 'primary' },
-      { date: dateAt(year, 10, 28), title: 'Аванс по УСН за 9 месяцев', detail: 'Уведомление — до 27 октября; уплата — до 28 октября', tone: 'primary' },
-      { date: dateAt(next, 4, 30), title: 'Декларация и доплата УСН за год', detail: 'ИП: декларация и окончательный налог — не позднее 30 апреля следующего года', tone: 'warning' },
-      ...common,
-    ];
-  }
-  if (regime === 'osno') {
-    return [
-      { date: dateAt(year, 4, 28), title: 'Аванс НДФЛ за I квартал', detail: 'Уведомление — до 27 апреля; уплата — до 28 апреля', tone: 'primary' },
-      { date: dateAt(year, 7, 28), title: 'Аванс НДФЛ за полугодие', detail: 'Уведомление — до 27 июля; уплата — до 28 июля', tone: 'primary' },
-      { date: dateAt(year, 10, 28), title: 'Аванс НДФЛ за 9 месяцев', detail: 'Уведомление — до 27 октября; уплата — до 28 октября', tone: 'primary' },
-      { date: dateAt(next, 4, 30), title: '3-НДФЛ за год', detail: 'Декларация ИП — не позднее 30 апреля следующего года', tone: 'warning' },
-      { date: dateAt(next, 7, 15), title: 'НДФЛ по итогам года', detail: 'Окончательный НДФЛ — не позднее 15 июля следующего года', tone: 'warning' },
-      { date: dateAt(year, 4, 25), title: 'Декларация по НДС за I квартал', detail: 'Квартальная декларация — не позднее 25 апреля', tone: 'info' },
-      { date: dateAt(year, 7, 25), title: 'Декларация по НДС за II квартал', detail: 'Квартальная декларация — не позднее 25 июля', tone: 'info' },
-      { date: dateAt(year, 10, 25), title: 'Декларация по НДС за III квартал', detail: 'Квартальная декларация — не позднее 25 октября', tone: 'info' },
-      { date: dateAt(next, 1, 25), title: 'Декларация по НДС за IV квартал', detail: 'Квартальная декларация — не позднее 25 января следующего года', tone: 'info' },
-      ...common,
-    ];
-  }
-  return [...getPatentItems(patentStart, patentEnd, patentCost), ...common];
-}
-
-const TaxCalendarPage: React.FC = () => {
-  const currentYear = new Date().getFullYear();
-  const [year, setYear] = useState(currentYear);
-  const [regime, setRegime] = useState<Regime>('usn');
-  const [patentStart, setPatentStart] = useState(`${currentYear}-01-01`);
-  const [patentEnd, setPatentEnd] = useState(`${currentYear}-12-31`);
-  const [patentCost, setPatentCost] = useState(defaultPatentCost(currentYear));
-  const [incomeTotal, setIncomeTotal] = useState(0);
-  const [expenseTotal, setExpenseTotal] = useState(0);
-  const [incomeCount, setIncomeCount] = useState(0);
-  const [incomeLoading, setIncomeLoading] = useState(true);
-  const [incomeError, setIncomeError] = useState<string | null>(null);
-  const [hasEmployees, setHasEmployees] = useState(false);
-  const [fixedContributions, setFixedContributions] = useState(defaultFixedContribution(currentYear));
-  const [additionalContributions, setAdditionalContributions] = useState(0);
-  const [documentedExpenses, setDocumentedExpenses] = useState(0);
-  const [completedChecklistIds, setCompletedChecklistIds] = useState<string[]>([]);
-  const [completedTaxItemIds, setCompletedTaxItemIds] = useState<string[]>([]);
-  const [taxItemsLoaded, setTaxItemsLoaded] = useState(false);
-  const [psnSettlementDocumentEnabled, setPsnSettlementDocumentEnabled] = useState(false);
-  const items = useMemo(() => buildItems(year, regime, patentStart, patentEnd, patentCost).sort((a, b) => a.date.getTime() - b.date.getTime()), [year, regime, patentStart, patentEnd, patentCost]);
-  const nextSwitchDate = `${year}-12-31`;
-  const taxItemsStorageKey = `tax-calendar-items:${year}:${regime}`;
-  const psnDocumentStorageKey = `tax-psn-settlement-document:${year}`;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  useEffect(() => {
-    let active = true;
-    setIncomeLoading(true);
-    setIncomeError(null);
-    Promise.all([
-      financeApi.listJournalTransactions({ direction: 'income', date_from: `${year}-01-01`, date_to: `${year}-12-31`, limit: 50000, include_unassigned_targets: true }),
-      financeApi.listJournalTransactions({ direction: 'expense', date_from: `${year}-01-01`, date_to: `${year}-12-31`, limit: 50000, include_unassigned_targets: true }),
-    ]).then(([incomeRows, expenseRows]) => {
-      if (!active) return;
-      const sum = (rows: FinanceLedgerBankRow[]) => rows.reduce((total, row) => total + Math.abs(Number(row.amount) || 0), 0);
-      setIncomeTotal(sum(incomeRows));
-      setExpenseTotal(sum(expenseRows));
-      setIncomeCount(incomeRows.length);
-    }).catch((error) => {
-      if (!active) return;
-      setIncomeError(error instanceof Error ? error.message : 'Не удалось загрузить операции из финансового журнала');
-      setIncomeTotal(0);
-      setExpenseTotal(0);
-      setIncomeCount(0);
-    }).finally(() => {
-      if (active) setIncomeLoading(false);
-    });
-    return () => { active = false; };
-  }, [year]);
-
-  useEffect(() => {
-    setFixedContributions(defaultFixedContribution(year));
-    setPatentCost(defaultPatentCost(year));
-    setAdditionalContributions(0);
-    setDocumentedExpenses(0);
-  }, [year]);
-
-  useEffect(() => {
+export default function TaxCalendarPage() {
+  const [data, setData] = useState<Dashboard | null>(null);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accountError, setAccountError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [tab, setTab] = useState(0);
+  const [filter, setFilter] = useState(0);
+  const [status, setStatus] = useState('open');
+  const [month, setMonth] = useState('');
+  const [search, setSearch] = useState('');
+  const [editing, setEditing] = useState<Profile>();
+  const [draft, setDraft] = useState(false);
+  const [detail, setDetail] = useState<Task>();
+  const old = useMemo(legacy, []);
+  const close = () => {
+    setDraft(false);
+    setDetail(undefined);
+    setEditing(undefined);
+  };
+  const navigate = (v: number) => {
+    setTab(v);
+    setMonth('');
+    setStatus(v === 4 ? 'all' : 'open');
+    setSearch('');
+  };
+  const load = useCallback(async () => {
+    setError('');
+    setBusy(true);
     try {
-      setPsnSettlementDocumentEnabled(window.localStorage.getItem(psnDocumentStorageKey) === '1');
-    } catch {
-      setPsnSettlementDocumentEnabled(false);
-    }
-  }, [psnDocumentStorageKey]);
-
-  const taxCalculation = useMemo(() => {
-    const grossUsn = incomeTotal * 0.06;
-    const paidContributions = Math.max(0, Number(fixedContributions) || 0) + Math.max(0, Number(additionalContributions) || 0);
-    const reductionLimit = hasEmployees ? grossUsn * 0.5 : grossUsn;
-    const usnReduction = Math.min(grossUsn, reductionLimit, paidContributions);
-    const usnPayable = Math.max(0, grossUsn - usnReduction);
-    const osnoBase = Math.max(0, incomeTotal - Math.max(0, Number(documentedExpenses) || 0));
-    const osnoNdfl = osnoBase * 0.13;
-    const expectedAdditional = Math.max(0, incomeTotal - 300000) * 0.01;
-    return { grossUsn, paidContributions, reductionLimit, usnReduction, usnPayable, osnoBase, osnoNdfl, expectedAdditional };
-  }, [additionalContributions, documentedExpenses, fixedContributions, hasEmployees, incomeTotal]);
-
-  const money = (value: number) => value.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const highlightedTax = regime === 'usn'
-    ? { label: 'УСН до уменьшения', value: `${money(taxCalculation.grossUsn)} ₽`, hint: '6% от доходов' }
-    : regime === 'osno'
-      ? { label: 'ОСНО: ориентировочный НДФЛ', value: `${money(taxCalculation.osnoNdfl)} ₽`, hint: `13% от базы ${money(taxCalculation.osnoBase)} ₽` }
-      : { label: 'Патент', value: patentCost ? `${money(patentCost)}` + ' ₽' : '—', hint: 'Черемхово · дополнительное образование' };
-  const checklistSteps = useMemo<ChecklistStep[]>(() => {
-    if (regime === 'usn') {
-      return [
-        { id: 'income', title: 'Сверить доходы за год', detail: 'Проверьте операции в журнале, уберите дубли и убедитесь, что в доходах остались только предпринимательские поступления.' },
-        { id: 'contributions', title: 'Рассчитать страховые взносы', detail: 'Зафиксируйте обязательные взносы за себя и дополнительный 1% с дохода свыше 300 000 ₽.' },
-        { id: 'limit', title: 'Проверить лимит уменьшения', detail: hasEmployees ? 'При работниках уменьшение УСН ограничено 50%; проверьте, что взносы не используются повторно.' : 'Без работников налог можно уменьшить вплоть до нуля, но только на фактически начисленные и уплаченные взносы.' },
-        { id: 'payment', title: 'Подтвердить оплату взносов', detail: 'Сверьте платежи и сальдо ЕНС, чтобы взносы можно было учесть при расчете аванса или годового налога.' },
-        { id: 'advance', title: 'Пересчитать аванс УСН', detail: 'Сначала посчитайте 6% от доходов, затем вычтите допустимую сумму взносов и проверьте сумму к доплате.' },
-        { id: 'notification', title: 'Подать уведомление и оплатить налог', detail: 'Перед каждым сроком из календаря проверьте уведомление об исчисленной сумме и оплату через ЕНС.' },
-        { id: 'declaration', title: 'Закрыть годовую декларацию', detail: 'Сверьте итоговый доход, взносы и авансы, затем подайте декларацию и доплатите остаток в установленный срок.' },
-      ];
-    }
-    if (regime === 'osno') {
-      return [
-        { id: 'income', title: 'Сверить доходы и расходы', detail: 'Закройте финансовый журнал за период и проверьте, что операции относятся к правильному году.' },
-        { id: 'primary', title: 'Собрать первичные документы', detail: 'Оставьте в расходах только затраты, связанные с доходом и подтвержденные договорами, актами, чеками и оплатой.' },
-        { id: 'deduction', title: 'Выбрать способ учета расходов', detail: 'Сравните фактические подтвержденные расходы с профессиональным вычетом 20%, если документы невозможно собрать.' },
-        { id: 'vat', title: 'Отдельно сверить НДС', detail: 'Проверьте книгу продаж, входной НДС, счета-фактуры, вычеты и квартальные декларации — они не входят в расчет НДФЛ на экране.' },
-        { id: 'advance', title: 'Пересчитать аванс НДФЛ', detail: 'Проверьте налоговую базу после вычетов, аванс и уведомление об исчисленной сумме.' },
-        { id: 'year-end', title: 'Закрыть год по ОСНО', detail: 'Подготовьте 3-НДФЛ, проверьте ЕНС и оплатите итоговый НДФЛ по срокам календаря.' },
-      ];
-    }
-    return [
-      { id: 'activity', title: 'Проверить право на патент', detail: 'Сверьте вид деятельности, муниципалитет, физические показатели и период действия патента.' },
-      { id: 'cost', title: 'Подтвердить стоимость патента', detail: `Укажите сумму из патента: сейчас в расчете ${patentCost ? `${money(patentCost)} ₽` : 'сумма не задана'}.` },
-      { id: 'schedule', title: 'Разнести платежи по срокам', detail: 'Проверьте график 1/3 и 2/3 либо единого платежа в зависимости от срока патента.' },
-      { id: 'contributions', title: 'Рассчитать взносы для уменьшения', detail: 'Определите, какие взносы относятся к патентной деятельности и не были использованы в другом режиме.' },
-      { id: 'notice', title: 'Подать уведомление КНД 1112021', detail: 'Передайте уведомление об уменьшении стоимости патента в ФНС и сохраните подтверждение отправки.' },
-      { id: 'combine', title: 'Проверить совмещение режимов', detail: 'Не уменьшайте УСН и ПСН одними и теми же взносами; распределение зафиксируйте в учете.' },
-      { id: 'change', title: 'Проверить изменения показателей', detail: 'Если площадь, число объектов или другой физический показатель изменились, уточните необходимость переоформления патента.' },
-    ];
-  }, [hasEmployees, money, patentCost, regime]);
-  const checklistStorageKey = `tax-checklist:${year}:${regime}`;
-  const completedChecklistCount = checklistSteps.filter((step) => completedChecklistIds.includes(step.id)).length;
-  const checklistProgress = checklistSteps.length ? Math.round((completedChecklistCount / checklistSteps.length) * 100) : 0;
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(checklistStorageKey);
-      setCompletedChecklistIds(saved ? JSON.parse(saved) : []);
-    } catch {
-      setCompletedChecklistIds([]);
-    }
-  }, [checklistStorageKey]);
-  useEffect(() => {
-    setTaxItemsLoaded(false);
-    try {
-      const saved = window.localStorage.getItem(taxItemsStorageKey);
-      setCompletedTaxItemIds(saved ? JSON.parse(saved) : []);
-    } catch {
-      setCompletedTaxItemIds([]);
+      const result = await api.get<Dashboard>('/accounting');
+      setData(result.data);
+      setFilter((id) => (result.data.profiles.some((p) => p.id === id) ? id : 0));
+      try {
+        setAccounts(await financeApi.listAccounts());
+        setAccountError(false);
+      } catch {
+        setAccountError(true);
+        setAccounts([]);
+      }
+    } catch (err) {
+      setData(null);
+      setError(errorText(err));
     } finally {
-      setTaxItemsLoaded(true);
+      setBusy(false);
     }
-  }, [taxItemsStorageKey]);
-  const toggleChecklistStep = (id: string) => {
-    setCompletedChecklistIds((current) => {
-      const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
-      window.localStorage.setItem(checklistStorageKey, JSON.stringify(next));
-      return next;
-    });
-  };
-  const resetChecklist = () => {
-    window.localStorage.removeItem(checklistStorageKey);
-    setCompletedChecklistIds([]);
-  };
-  const togglePsnSettlementDocument = (enabled: boolean) => {
-    setPsnSettlementDocumentEnabled(enabled);
-    window.localStorage.setItem(psnDocumentStorageKey, enabled ? '1' : '0');
-  };
-  const taxItemId = (item: TaxItem) => `${item.title}:${item.date.toISOString().slice(0, 10)}`;
-  const overdueTaxItems = items.filter((item) => item.date < today && !completedTaxItemIds.includes(taxItemId(item)));
-  const upcomingTaxItems = items.filter((item) => item.date >= today && item.date.getTime() - today.getTime() <= 7 * 86400000 && !completedTaxItemIds.includes(taxItemId(item)));
-  const browserNotificationsSupported = typeof window !== 'undefined' && 'Notification' in window;
-  const requestBrowserNotifications = async () => {
-    if (!browserNotificationsSupported) return;
-    const permission = await window.Notification.requestPermission();
-    if (permission === 'granted' && overdueTaxItems.length > 0) {
-      new window.Notification(`Пропущено сроков: ${overdueTaxItems.length}`, { body: overdueTaxItems.slice(0, 3).map((item) => `${item.title} — ${formatDate(item.date)}`).join('\n') });
-    }
-  };
+  }, []);
   useEffect(() => {
-    if (!taxItemsLoaded || !browserNotificationsSupported || window.Notification.permission !== 'granted') return;
-    overdueTaxItems.forEach((item) => {
-      const key = `tax-notified:${taxItemId(item)}`;
-      if (window.localStorage.getItem(key)) return;
-      new window.Notification('Пропущен срок в налоговом календаре', { body: `${item.title} — ${formatDate(item.date)}` });
-      window.localStorage.setItem(key, '1');
-    });
-  }, [completedTaxItemIds, items, taxItemsLoaded]);
-  const toggleTaxItem = (item: TaxItem) => {
-    const id = taxItemId(item);
-    setCompletedTaxItemIds((current) => {
-      const next = current.includes(id) ? current.filter((value) => value !== id) : [...current, id];
-      window.localStorage.setItem(taxItemsStorageKey, JSON.stringify(next));
-      return next;
-    });
+    void load();
+  }, [load]);
+  useEffect(() => {
+    if (!data || draft || editing || detail) return;
+    const timer = window.setInterval(() => {
+      const now = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+      if (now !== data.today) void load();
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [data, draft, editing, detail, load]);
+  const saved = async (id?: number) => {
+    close();
+    if (id) {
+      setFilter(id);
+      navigate(0);
+    }
+    await load();
   };
-  const recommendations = useMemo(() => {
-    if (regime === 'usn') {
-      const remainingReduction = Math.max(0, taxCalculation.reductionLimit - taxCalculation.usnReduction);
-      return [
-        {
-          title: 'Зачтите страховые взносы в уменьшение УСН',
-          text: `Сейчас учтено ${money(taxCalculation.usnReduction)} ₽. Потенциально доступный остаток уменьшения — ${money(remainingReduction)} ₽, но только в пределах фактически начисленных/уплаченных взносов и правил ЕНС.`,
-        },
-        {
-          title: hasEmployees ? 'Контролируйте лимит 50%' : 'Без работников можно уменьшить налог до 100%',
-          text: hasEmployees
-            ? 'При наличии работников взносы уменьшают налог не более чем на 50%. Не переносите одни и те же взносы одновременно на УСН и патент.'
-            : 'Если работников нет, налог и авансы по УСН «Доходы» можно уменьшать на страховые взносы вплоть до нуля.',
-        },
-        {
-          title: 'Сверяйте классификацию доходов',
-          text: 'Перед расчетом аванса проверьте, что платежи не задублированы и относятся к предпринимательской деятельности. Расходы сами по себе не уменьшают УСН 6%.',
-        },
-        {
-          title: 'Сравните УСН с патентом до переключения',
-          text: `Ориентир для сравнения: УСН до уменьшения — ${money(taxCalculation.grossUsn)} ₽, стоимость патента — ${patentCost ? `${money(patentCost)} ₽` : 'не задана'}. Сравнивать нужно по виду деятельности, муниципалитету, сроку и возможности уменьшения на взносы.`,
-        },
-      ];
-    }
-    if (regime === 'osno') {
-      return [
-        {
-          title: 'Подтверждайте расходы первичными документами',
-          text: 'Для НДФЛ ИП учитывает фактически произведенные и документально подтвержденные расходы, непосредственно связанные с получением дохода.',
-        },
-        {
-          title: 'Если документов нет — проверьте профессиональный вычет 20%',
-          text: 'ФНС допускает профессиональный вычет в размере 20% дохода от предпринимательской деятельности, когда расходы невозможно документально подтвердить.',
-        },
-        {
-          title: 'Ведите отдельный контроль НДС',
-          text: 'НДС, входной налог и сроки деклараций не входят в ориентировочный НДФЛ на этом экране. Их нужно вести отдельным регистром и проверять право на освобождение или вычеты.',
-        },
-        {
-          title: 'Сравните ОСНО с УСН и ПСН до смены режима',
-          text: 'Сравнивайте не только ставку, но и расходы, НДС, страховые взносы, ограничения режима и региональные условия. Переключение должно быть подтверждено расчетом за полный год.',
-        },
-      ];
-    }
-    return [
-      {
-        title: 'Уменьшите стоимость патента на страховые взносы',
-        text: `В расчет можно заложить до ${money(Math.min(patentCost, taxCalculation.paidContributions))} ₽ уменьшения, но фактическое распределение зависит от работников, периода патента и уже использованных взносов.`,
-      },
-      {
-        title: 'Подайте уведомление об уменьшении патента',
-        text: 'Для уменьшения стоимости патента используется уведомление по форме КНД 1112021. Система не отправляет его автоматически — срок и отправку нужно подтвердить в личном кабинете ФНС.',
-      },
-      {
-        title: 'При совмещении режимов распределяйте взносы',
-        text: 'Не учитывайте одни и те же страховые взносы повторно на УСН и ПСН. Распределение зависит от доходов и от того, в какой деятельности заняты работники.',
-      },
-      {
-        title: 'Проверьте физические показатели патента',
-        text: 'Если показатель, от которого зависит патент, уменьшился, проверьте возможность заменить патент или пересчитать его через налоговую.',
-      },
-    ];
-  }, [hasEmployees, patentCost, regime, taxCalculation]);
-
+  const profiles = data?.profiles || [];
+  const byId = (id: number) => profiles.find((p) => p.id === id)!;
+  const selected = filter ? byId(filter) : profiles.length === 1 ? profiles[0] : undefined;
+  const today = data?.today || '';
+  const tasks = (data?.tasks || []).filter((t) => !filter || t.profile_id === filter);
+  const active = tasks.filter((t) => !isDone(t));
+  const overdue = active.filter((t) => t.due < today);
+  const urgent = active.filter((t) => t.state === 'rejected' || t.due <= today);
+  const week = active.filter((t) => t.due > today && t.due <= offset(today, 7));
+  const pending = active.filter((t) => t.state === 'sent');
+  const payments = active.filter(
+    (t) => t.kind === 'payment' && t.due <= offset(today, 30) && t.state !== 'sent',
+  );
+  const documents = tasks.flatMap((t) => t.events.map((e) => ({ t, e }))).sort((a, b) => b.e.id - a.e.id);
+  const match = (t: Task) =>
+    [t.title, t.reason, label(byId(t.profile_id)), String(t.id)]
+      .join(' ')
+      .toLowerCase()
+      .includes(search.toLowerCase().trim());
+  const filtered = tasks.filter(
+    (t) =>
+      match(t) &&
+      (!month || t.due.startsWith(month)) &&
+      (status === 'all' ||
+        (status === 'open' && !isDone(t)) ||
+        (status === 'closed' && isDone(t)) ||
+        (status === 'today' && t.due === today && !isDone(t)) ||
+        (status === 'week' && week.includes(t)) ||
+        (status === 'late' && t.due < today && !isDone(t)) ||
+        status === t.state) &&
+      (tab !== 2 || ['report', 'request'].includes(t.kind)) &&
+      (tab !== 3 || t.kind === 'payment'),
+  );
+  function taskRow(t: Task) {
+    const late = !isDone(t) && t.due < today;
+    const short =
+      late && t.state !== 'sent'
+        ? 'Срок прошёл'
+        : t.due === today
+          ? 'Сегодня'
+          : t.due === offset(today, 1)
+            ? 'Завтра'
+            : 'К выполнению';
+    const color =
+      t.state === 'rejected' || late
+        ? 'error'
+        : isDone(t)
+          ? 'success'
+          : t.state === 'sent'
+            ? 'info'
+            : t.due <= offset(today, 3)
+              ? 'warning'
+              : 'default';
+    return (
+      <Box
+        key={t.id}
+        component="button"
+        type="button"
+        onClick={() => setDetail(t)}
+        sx={{
+          border: 0,
+          borderBottom: 1,
+          borderColor: 'divider',
+          cursor: 'pointer',
+          textAlign: 'left',
+          width: '100%',
+          background: 'transparent',
+          color: 'text.primary',
+          py: 1.75,
+          px: 0.5,
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr auto', sm: '1fr auto auto' },
+          alignItems: 'center',
+          gap: 1,
+          '&:hover': { bgcolor: 'action.hover' },
+          '&:last-child': { borderBottom: 0 },
+        }}
+      >
+        <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+          <Typography variant="caption" color="text.secondary">
+            {label(byId(t.profile_id))} · {kinds[t.kind]}
+          </Typography>
+          <Typography fontWeight={650}>{t.title}</Typography>
+          <Typography variant="body2" color={late ? 'error.main' : 'text.secondary'}>
+            {dateLabel(t.due)}
+            {t.amount !== null ? ' · ' + money(t.amount) : ''}
+          </Typography>
+        </Box>
+        <Chip
+          sx={{ justifySelf: 'start', gridRow: { xs: 2, sm: 1 }, gridColumn: { xs: 1, sm: 2 } }}
+          size="small"
+          variant="outlined"
+          color={color}
+          label={t.state === 'open' ? short : states[t.state]}
+        />
+        <ChevronRight color="action" sx={{ gridColumn: { xs: 2, sm: 3 }, gridRow: 1 }} />
+      </Box>
+    );
+  }
+  function block(title: string, list: Task[]) {
+    return list.length ? (
+      <Paper variant="outlined" sx={panel}>
+        <Typography variant="h6">
+          {title} · {list.length}
+        </Typography>
+        {list.map(taskRow)}
+      </Paper>
+    ) : null;
+  }
+  const add = () => setEditing(emptyProfile(today));
   return (
     <Layout>
-      <Box sx={{ maxWidth: 1180, mx: 'auto', p: { xs: 2, md: 3 } }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} spacing={2} sx={{ mb: 3 }}>
+      <Stack
+        spacing={2.25}
+        sx={{ width: '100%', maxWidth: 1160, mx: 'auto', px: { xs: 1, sm: 2.5 }, py: 2, pb: 10, minWidth: 0 }}
+      >
+        <Stack {...row} justifyContent="space-between">
           <Box>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <EventAvailableIcon color="primary" />
-              <Typography variant="h4" fontWeight={700}>Налоговый календарь ИП</Typography>
-            </Stack>
-            <Typography color="text.secondary" sx={{ mt: 0.5 }}>Owner · контроль сроков по выбранному режиму</Typography>
+            <Typography variant="h5" fontWeight={750}>
+              {profiles.length ? 'Сроки и отчётность' : 'Настройка учёта'}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {today && dateLabel(today) + ' · Иркутск · '}Календарь владельца
+            </Typography>
           </Box>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ minWidth: { md: 420 } }}>
-            <FormControl fullWidth size="small">
-              <InputLabel>Режим</InputLabel>
-              <Select label="Режим" value={regime} onChange={(event) => setRegime(event.target.value as Regime)}>
-                <MenuItem value="usn">УСН 6% (доходы)</MenuItem>
-                <MenuItem value="osno">ОСНО</MenuItem>
-                <MenuItem value="psn">Патент (ПСН)</MenuItem>
-              </Select>
-            </FormControl>
-            <FormControl size="small" sx={{ minWidth: 120 }}>
-              <InputLabel>Год</InputLabel>
-              <Select label="Год" value={year} onChange={(event) => setYear(Number(event.target.value))}>
-                {[currentYear - 1, currentYear, currentYear + 1, currentYear + 2].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
-              </Select>
-            </FormControl>
+          <Stack {...row}>
+            <Button size="small" disabled={busy} onClick={load} startIcon={<Refresh />}>
+              Обновить
+            </Button>
+            {!!profiles.length && (
+              <Button variant="contained" disabled={busy} startIcon={<Add />} onClick={() => setDraft(true)}>
+                Добавить задачу
+              </Button>
+            )}
           </Stack>
         </Stack>
-
-        <Alert icon={<AccountBalanceIcon />} severity="info" sx={{ mb: 3 }}>
-          В календаре установлен режим <strong>{regimeLabels[regime]}</strong>. Это рабочая подсказка для планирования, а не замена проверке сроков в личном кабинете ФНС: при переносе выходных срок переносится на ближайший рабочий день.
-        </Alert>
-
-        <Card sx={{ mb: 3 }}>
-          <CardContent>
-            <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" spacing={2} sx={{ mb: 2 }}>
-              <Box>
-                <Typography variant="h6" fontWeight={700}>Расчет по операциям за {year}</Typography>
-                <Typography variant="body2" color="text.secondary">Доходы берутся из финансового журнала по операциям с направлением «Доход».</Typography>
-              </Box>
-              {incomeLoading && <CircularProgress size={24} />}
-            </Stack>
-            {incomeError && <Alert severity="error" sx={{ mb: 2 }}>{incomeError}</Alert>}
-            <Grid container spacing={2}>
-              <Grid item xs={12} sm={4}><Card variant="outlined"><CardContent><Typography color="text.secondary">Доходы</Typography><Typography variant="h5" fontWeight={700}>{money(incomeTotal)} ₽</Typography><Typography variant="caption" color="text.secondary">{incomeCount} операций</Typography></CardContent></Card></Grid>
-              <Grid item xs={12} sm={4}><Card variant="outlined"><CardContent><Typography color="text.secondary">Расходы в журнале</Typography><Typography variant="h5" fontWeight={700}>{money(expenseTotal)} ₽</Typography><Typography variant="caption" color="text.secondary">для контроля, не уменьшают УСН 6%</Typography></CardContent></Card></Grid>
-              <Grid item xs={12} sm={4}><Card variant="outlined" sx={{ bgcolor: 'primary.50' }}><CardContent><Typography color="text.secondary">{highlightedTax.label}</Typography><Typography variant="h5" fontWeight={700}>{highlightedTax.value}</Typography><Typography variant="caption" color="text.secondary">{highlightedTax.hint}</Typography></CardContent></Card></Grid>
-            </Grid>
-            {regime === 'usn' && (
-              <>
-                <Divider sx={{ my: 2 }} />
-                <Grid container spacing={2} alignItems="center">
-                  <Grid item xs={12} md={3}><TextField fullWidth size="small" type="number" label="Фиксированные взносы оплачены" value={fixedContributions} onChange={(e) => setFixedContributions(Number(e.target.value))} InputProps={{ endAdornment: <Typography variant="caption">₽</Typography> }} /></Grid>
-                  <Grid item xs={12} md={3}><TextField fullWidth size="small" type="number" label="Доп. 1% оплачено" value={additionalContributions} onChange={(e) => setAdditionalContributions(Number(e.target.value))} InputProps={{ endAdornment: <Typography variant="caption">₽</Typography> }} /></Grid>
-                  <Grid item xs={12} md={3}><FormControlLabel control={<Checkbox checked={hasEmployees} onChange={(e) => setHasEmployees(e.target.checked)} />} label="Есть работники" /></Grid>
-                  <Grid item xs={12} md={3}><Typography variant="body2" color="text.secondary">Ожидаемый 1%: <strong>{money(taxCalculation.expectedAdditional)} ₽</strong></Typography></Grid>
-                </Grid>
-                <Alert severity="success" sx={{ mt: 2 }}>К доплате по УСН 6%: <strong>{money(taxCalculation.usnPayable)} ₽</strong>. Уменьшение на взносы: {money(taxCalculation.usnReduction)} ₽ из {money(taxCalculation.reductionLimit)} ₽ допустимого лимита.</Alert>
-              </>
-            )}
-            {regime === 'osno' && (
-              <>
-                <Divider sx={{ my: 2 }} />
-                <TextField fullWidth size="small" type="number" label="Документально подтвержденные расходы для ориентировочного НДФЛ" value={documentedExpenses} onChange={(e) => setDocumentedExpenses(Number(e.target.value))} InputProps={{ endAdornment: <Typography variant="caption">₽</Typography> }} />
-                <Alert severity="warning" sx={{ mt: 2 }}>Ориентировочный НДФЛ: <strong>{money(taxCalculation.osnoNdfl)} ₽</strong> с базы {money(taxCalculation.osnoBase)} ₽. НДС, профессиональные вычеты и авансы требуют отдельного учета.</Alert>
-              </>
-            )}
-            {regime === 'psn' && <Alert severity="info" sx={{ mt: 2 }}>Для города Черемхово установлена стоимость 29 262 ₽ на 2026 год для дополнительного образования и репетиторства. В других муниципалитетах Иркутской области сумма может отличаться.</Alert>}
-          </CardContent>
-        </Card>
-
-        <Card sx={{ mb: 3 }}>
-          <CardContent>
-            <Typography variant="h6" fontWeight={700} gutterBottom>Документ при оплате</Typography>
-            {regime === 'psn' ? (
-              <>
-                <FormControlLabel
-                  control={<Checkbox checked={psnSettlementDocumentEnabled} onChange={(event) => togglePsnSettlementDocument(event.target.checked)} />}
-                  label="Для дополнительного образования применять расчетный документ вместо ККТ"
-                />
-                {psnSettlementDocumentEnabled ? (
-                  <Alert severity="warning" sx={{ mt: 1 }}>
-                    Включено только для патентной деятельности «дополнительное образование и репетиторство». Система будет ориентироваться на расчетный документ, но перед включением проверьте формулировку патента и соответствие ст. 2 закона 54-ФЗ.
-                  </Alert>
-                ) : (
-                  <Alert severity="info" sx={{ mt: 1 }}>
-                    По умолчанию используется кассовый чек через ККТ/ОФД. Включайте замену только если ваш вид деятельности и условия патента дают такое право.
-                  </Alert>
-                )}
-              </>
-            ) : (
-              <Alert severity="info">Для выбранного режима система предполагает кассовый чек через зарегистрированную ККТ и ОФД.</Alert>
-            )}
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-              Расчетный документ не отправляется в ОФД как кассовый чек: его нужно выдать или направить клиенту и сохранить в учете.
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card sx={{ mb: 3, border: '1px solid', borderColor: 'warning.light' }}>
-          <CardContent>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
-              <LightbulbOutlinedIcon color="warning" />
-              <Typography variant="h6" fontWeight={700}>Законные способы снизить налоговую нагрузку</Typography>
-            </Stack>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Рекомендации рассчитаны по выбранному режиму и данным журнала. Они не означают автоматическое право на вычет: подтверждайте операции, сроки и условия в ФНС.
-            </Typography>
-            <Stack spacing={1.5}>
-              {recommendations.map((recommendation) => (
-                <Box key={recommendation.title} sx={{ pl: 2, borderLeft: '3px solid', borderColor: 'warning.main' }}>
-                  <Typography fontWeight={700}>{recommendation.title}</Typography>
-                  <Typography variant="body2" color="text.secondary">{recommendation.text}</Typography>
-                </Box>
-              ))}
-            </Stack>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>
-              Источники: <a href="https://www.nalog.gov.ru/rn77/ip/ip_pay_taxes/usn/" target="_blank" rel="noreferrer">ФНС — УСН</a>, <a href="https://www.nalog.gov.ru/rn77/ip/ip_pay_taxes/ndfl/" target="_blank" rel="noreferrer">ФНС — НДФЛ ИП</a>, <a href="https://www.nalog.gov.ru/rn77/about_fts/about_nalog/14140758/" target="_blank" rel="noreferrer">ФНС — уменьшение ПСН на взносы</a>.
-            </Typography>
-          </CardContent>
-        </Card>
-
-        <Card sx={{ mb: 3 }}>
-          <CardContent>
-            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 1 }}>
-              <Box>
-                <Typography variant="h6" fontWeight={700}>Пошаговый чек-лист уменьшения налогов</Typography>
-                <Typography variant="body2" color="text.secondary">Отмечайте выполненные действия по режиму {regimeLabels[regime]}. Прогресс хранится отдельно для {year} года.</Typography>
-              </Box>
-              <Stack direction="row" spacing={1} alignItems="center">
-                <Chip label={`${completedChecklistCount}/${checklistSteps.length}`} color={checklistProgress === 100 ? 'success' : 'primary'} />
-                <Button size="small" onClick={resetChecklist} disabled={!completedChecklistCount}>Сбросить</Button>
-              </Stack>
-            </Stack>
-            <LinearProgress variant="determinate" value={checklistProgress} sx={{ mb: 1.5, height: 7, borderRadius: 4 }} />
-            <Typography variant="caption" color="text.secondary">Готово: {checklistProgress}%</Typography>
-            <Stack divider={<Divider flexItem />} sx={{ mt: 1 }}>
-              {checklistSteps.map((step, index) => (
-                <FormControlLabel
-                  key={step.id}
-                  sx={{ alignItems: 'flex-start', m: 0, py: 1 }}
-                  control={<Checkbox checked={completedChecklistIds.includes(step.id)} onChange={() => toggleChecklistStep(step.id)} />}
-                  label={<Box><Typography fontWeight={600}>{index + 1}. {step.title}</Typography><Typography variant="body2" color="text.secondary">{step.detail}</Typography></Box>}
-                />
-              ))}
-            </Stack>
-            <Alert severity="warning" sx={{ mt: 2 }}>
-              Чек-лист помогает не пропустить законные действия, но не заменяет проверку ограничений режима, ЕНС и документов в личном кабинете ФНС.
-            </Alert>
-          </CardContent>
-        </Card>
-
-        <Card sx={{ mb: 3, border: overdueTaxItems.length ? '1px solid' : undefined, borderColor: overdueTaxItems.length ? 'error.light' : undefined }}>
-          <CardContent>
-            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ mb: 1 }}>
-              <Box>
-                <Typography variant="h6" fontWeight={700}>Оповещения и пропущенные сроки</Typography>
-                <Typography variant="body2" color="text.secondary">Отмечайте событие после выполнения. Невыполненные сроки будут выделены как пропущенные.</Typography>
-              </Box>
-              {browserNotificationsSupported && window.Notification.permission !== 'granted' && (
-                <Button variant="outlined" size="small" onClick={requestBrowserNotifications}>Разрешить уведомления</Button>
-              )}
-            </Stack>
-            {overdueTaxItems.length > 0 && (
-              <Alert severity="error" sx={{ mb: 2 }}>
-                Пропущено сроков: <strong>{overdueTaxItems.length}</strong>. Проверьте ЕНС и личный кабинет ФНС, затем отметьте фактически выполненные действия.
-              </Alert>
-            )}
-            {upcomingTaxItems.length > 0 && (
-              <Alert severity="info" sx={{ mb: 2 }}>
-                В ближайшие 7 дней: <strong>{upcomingTaxItems.length}</strong> событ{upcomingTaxItems.length === 1 ? 'ие' : 'ия'}.
-              </Alert>
-            )}
-            <Stack divider={<Divider flexItem />}>
-              {items.map((item) => {
-                const id = taxItemId(item);
-                const done = completedTaxItemIds.includes(id);
-                const overdue = item.date < today && !done;
-                return (
-                  <FormControlLabel
-                    key={id}
-                    sx={{ alignItems: 'flex-start', m: 0, py: 1 }}
-                    control={<Checkbox checked={done} onChange={() => toggleTaxItem(item)} />}
-                    label={<Box>
-                      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                        <Typography fontWeight={600}>{item.title}</Typography>
-                        <Chip size="small" color={done ? 'success' : overdue ? 'error' : 'default'} label={done ? 'Выполнено' : overdue ? 'Пропущено' : formatDate(item.date)} />
-                      </Stack>
-                      <Typography variant="body2" color="text.secondary">{formatDate(item.date)} · {item.detail}</Typography>
-                    </Box>}
-                  />
-                );
-              })}
-            </Stack>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
-              Браузерные уведомления работают после выдачи разрешения и при открытом приложении. Для email или push в фоне потребуется подключить этот календарь к серверному планировщику уведомлений.
-            </Typography>
-          </CardContent>
-        </Card>
-
-        {regime === 'psn' && (
-          <Card sx={{ mb: 3 }}>
-            <CardContent>
-              <Typography variant="h6" fontWeight={700} gutterBottom>Параметры патента</Typography>
-              <Grid container spacing={2}>
-                <Grid item xs={12} sm={4}><TextField fullWidth size="small" type="date" label="Начало действия" InputLabelProps={{ shrink: true }} value={patentStart} onChange={(e) => setPatentStart(e.target.value)} /></Grid>
-                <Grid item xs={12} sm={4}><TextField fullWidth size="small" type="date" label="Окончание действия" InputLabelProps={{ shrink: true }} value={patentEnd} onChange={(e) => setPatentEnd(e.target.value)} /></Grid>
-                <Grid item xs={12} sm={4}><TextField fullWidth size="small" type="number" label="Стоимость патента, ₽" value={patentCost} onChange={(e) => setPatentCost(Number(e.target.value))} helperText="Черемхово, доп. образование" /></Grid>
-              </Grid>
-            </CardContent>
-          </Card>
+        {busy && <LinearProgress />}
+        {error && <Alert severity="error">{error}</Alert>}
+        {accountError && (
+          <Alert severity="warning">Список счетов недоступен. Повторите загрузку перед сверкой.</Alert>
         )}
-
-        <Card>
-          <CardContent>
-            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-              <Typography variant="h6" fontWeight={700}>Сроки на {year} год</Typography>
-              <Chip label={`${items.length} событий`} color="primary" variant="outlined" />
+        {data &&
+          (!profiles.length ? (
+            <Stack spacing={2}>
+              <Paper
+                variant="outlined"
+                sx={{
+                  ...panel,
+                  background: 'linear-gradient(115deg,#231637,#4e236a)',
+                  color: '#fff',
+                  py: { xs: 3, md: 5 },
+                  px: { xs: 2, sm: 4 },
+                }}
+              >
+                <Typography variant="overline" sx={{ color: '#e4cef6' }}>
+                  Первый шаг · 1 профиль на каждый ИНН и год
+                </Typography>
+                <Typography variant="h5" fontWeight={700} mt={1}>
+                  Чьи сроки будем отслеживать?
+                </Typography>
+                <Typography maxWidth={650} mt={1} mb={3}>
+                  Укажите форму, режим и дату начала контроля. LMS подготовит список задач, выделит
+                  неизвестные условия и покажет, где отчитаться.
+                </Typography>
+                <Button
+                  variant="contained"
+                  onClick={add}
+                  sx={{ bgcolor: 'white', color: '#451663', '&:hover': { bgcolor: '#eee3fb' } }}
+                  startIcon={<Add />}
+                >
+                  Добавить плательщика
+                </Button>
+              </Paper>
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,1fr)' }, gap: 2 }}>
+                {[
+                  ['ip', 'ИП', 'УСН, патенты, взносы за себя и НДФЛ на ОСНО'],
+                  ['ooo', 'ООО', 'Налоги, годовая отчётность и контроль кадровых событий'],
+                  ['ano', 'АНО', 'Отчёт Минюста, целевые средства и задачи по грантам'],
+                ].map(([entity, title, text]) => (
+                  <Paper key={entity} variant="outlined" sx={panel}>
+                    <Typography variant="h6">{title}</Typography>
+                    <Typography variant="body2" color="text.secondary" my={1}>
+                      {text}
+                    </Typography>
+                    <Button onClick={() => setEditing({ ...emptyProfile(today), entity })}>
+                      Настроить {title} →
+                    </Button>
+                  </Paper>
+                ))}
+              </Box>
+              <Alert severity="info">
+                Сервис работает без подписки. Отправка и подпись проходят в государственных кабинетах. Не все
+                формы можно сдать бесплатно. Для каждого плательщика сверьте обязательства с ведомствами.
+              </Alert>
             </Stack>
-            <Divider />
-            <Stack divider={<Divider flexItem />}>
-              {items.length === 0 ? <Alert severity="warning" sx={{ mt: 2 }}>Проверьте даты действия патента.</Alert> : items.map((item) => (
-                <Stack key={`${item.title}-${item.date.toISOString()}`} direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ py: 2 }}>
-                  <Box sx={{ minWidth: { sm: 170 } }}><Typography fontWeight={700}>{formatDate(item.date)}</Typography><Chip size="small" label={item.tone === 'warning' ? 'годовой срок' : item.tone === 'success' ? 'взносы' : 'налог'} color={item.tone} sx={{ mt: 0.5 }} /></Box>
-                  <Box><Typography fontWeight={600}>{item.title}</Typography><Typography variant="body2" color="text.secondary">{item.detail}</Typography></Box>
+          ) : (
+            <>
+              <Stack {...row}>
+                <TextField
+                  select
+                  size="small"
+                  label="Плательщик и год"
+                  value={filter}
+                  onChange={(e) => {
+                    setFilter(+e.target.value);
+                    setMonth('');
+                  }}
+                  sx={{ minWidth: 0, maxWidth: '100%', width: { xs: '100%', sm: 375 } }}
+                >
+                  <MenuItem value={0}>Все плательщики и годы</MenuItem>
+                  {profiles.map((p) => (
+                    <MenuItem key={p.id} value={p.id}>
+                      {label(p)} · …{p.inn.slice(-4)}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                <Button startIcon={<Add />} onClick={add}>
+                  Новый профиль
+                </Button>
+                {selected && (
+                  <Button startIcon={<SettingsOutlined />} onClick={() => setEditing(selected)}>
+                    Настроить
+                  </Button>
+                )}
+              </Stack>
+              <Tabs
+                variant="scrollable"
+                scrollButtons="auto"
+                allowScrollButtonsMobile
+                value={tab}
+                onChange={(_, v) => navigate(v)}
+                sx={{ borderBottom: 1, borderColor: 'divider', minWidth: 0 }}
+              >
+                {tabs.map((n) => (
+                  <Tab key={n} label={n} />
+                ))}
+              </Tabs>
+              {tab === 0 && (
+                <>
+                  <Box
+                    sx={{
+                      display: 'grid',
+                      gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4,1fr)' },
+                      gap: 1.25,
+                    }}
+                  >
+                    {[
+                      ['Срок прошёл', overdue.length, 'late'],
+                      ['На сегодня', active.filter((t) => t.due === today).length, 'today'],
+                      ['В ближайшие 7 дней', week.length, 'week'],
+                      ['Ждём ответ', pending.length, 'sent'],
+                    ].map(([n, v, k]) => (
+                      <Paper
+                        key={k}
+                        component="button"
+                        variant="outlined"
+                        onClick={() => {
+                          navigate(1);
+                          setStatus(String(k));
+                        }}
+                        sx={{
+                          textAlign: 'left',
+                          p: 1.75,
+                          cursor: 'pointer',
+                          borderRadius: 3,
+                          '&:hover': { borderColor: 'primary.main' },
+                        }}
+                      >
+                        <Typography color="text.secondary" variant="body2">
+                          {n}
+                        </Typography>
+                        <Typography
+                          variant="h5"
+                          fontWeight={700}
+                          color={k === 'late' && v ? 'error.main' : 'text.primary'}
+                        >
+                          {v}
+                        </Typography>
+                      </Paper>
+                    ))}
+                  </Box>
+                  {profiles.some(
+                    (p) => (!filter || filter === p.id) && p.last_check && p.last_check < offset(today, -1),
+                  ) && (
+                    <Alert severity="warning">
+                      Проверка напоминаний давно не выполнялась. Сверьте сроки вручную и проверьте
+                      планировщик.
+                    </Alert>
+                  )}
+                  {!!urgent.length && block('В первую очередь', urgent)}
+                  {block(
+                    'Ближайшие 7 дней',
+                    week.filter((t) => t.state !== 'rejected'),
+                  )}
+                  {!urgent.length && !week.length && (
+                    <Alert severity="info">
+                      В календаре нет срочных задач. Проверьте входящие требования в кабинетах и актуальность
+                      настроек.
+                    </Alert>
+                  )}
+                  {block(
+                    'Дальше по плану',
+                    active.filter((t) => t.due > offset(today, 7) && t.state !== 'rejected').slice(0, 4),
+                  )}
+                  <Button startIcon={<CalendarTodayOutlined />} onClick={() => navigate(1)}>
+                    Весь календарь
+                  </Button>
+                  <Alert severity="info">
+                    Входящие ведомств и статусы приёма не загружаются автоматически. Проверяйте кабинеты
+                    ежедневно. Сроки для кадровых событий, договоров, имущества и специальных условий вносите
+                    отдельно.
+                  </Alert>
+                </>
+              )}
+              {tab === 3 && (
+                <>
+                  <Paper variant="outlined" sx={panel}>
+                    <Typography variant="h6">План платежей на 30 дней</Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      Включены незакрытые прошлые сроки. Отправленные платежи ожидают сверки отдельно. Суммы
+                      задаёт владелец.
+                    </Typography>
+                    {(selected ? [selected] : profiles).map((p) => {
+                      const pay = payments.filter((t) => t.profile_id === p.id);
+                      const unknown = pay.filter((t) => t.amount === null).length;
+                      return (
+                        <Box key={p.id} mt={2}>
+                          <b>{label(p)}</b>
+                          <Typography>
+                            {!pay.length
+                              ? 'Нет запланированных платежей'
+                              : unknown
+                                ? 'Итог не определён · без суммы: ' + unknown
+                                : money(pay.reduce((s, t) => s + (t.amount || 0), 0))}
+                          </Typography>
+                        </Box>
+                      );
+                    })}
+                  </Paper>
+                  {selected ? (
+                    <Money
+                      key={selected.id}
+                      p={selected}
+                      accounts={accounts}
+                      edit={() => setEditing(selected)}
+                    />
+                  ) : (
+                    <Alert severity="info">Для сверки счетов выберите одного плательщика и год.</Alert>
+                  )}
+                </>
+              )}
+              {[1, 2, 3, 4].includes(tab) && (
+                <Stack {...row}>
+                  <TextField
+                    size="small"
+                    label="Поиск"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    sx={{ maxWidth: '100%' }}
+                  />
+                  {tab !== 4 && (
+                    <>
+                      <TextField
+                        size="small"
+                        type="month"
+                        label="Месяц срока"
+                        InputLabelProps={{ shrink: true }}
+                        value={month}
+                        onChange={(e) => setMonth(e.target.value)}
+                      />
+                      <TextField
+                        size="small"
+                        select
+                        label="Показывать"
+                        value={status}
+                        onChange={(e) => setStatus(e.target.value)}
+                        sx={{ minWidth: 175 }}
+                      >
+                        {[
+                          ['open', 'Незакрытые'],
+                          ['all', 'Все'],
+                          ['late', 'Срок прошёл'],
+                          ['today', 'На сегодня'],
+                          ['week', 'Ближайшие 7 дней'],
+                          ['sent', 'Ждём ответ'],
+                          ['rejected', 'Отказы'],
+                          ['closed', 'Закрытые'],
+                        ].map(([k, n]) => (
+                          <MenuItem key={k} value={k}>
+                            {n}
+                          </MenuItem>
+                        ))}
+                      </TextField>
+                    </>
+                  )}
+                  <Button onClick={() => navigate(tab)}>Сбросить</Button>
                 </Stack>
+              )}
+              {[1, 2, 3].includes(tab) && (
+                <>
+                  {tab === 1 && (
+                    <Stack {...row}>
+                      <Button
+                        variant="outlined"
+                        disabled={!filtered.some((t) => !isDone(t))}
+                        startIcon={<DownloadOutlined />}
+                        onClick={() => exportCalendar(filtered.filter((t) => !isDone(t)))}
+                      >
+                        Скачать сроки (.ics)
+                      </Button>
+                      <Typography variant="caption">
+                        Открытые задачи по фильтру, без сумм и ИНН. Файл не обновляется сам.
+                      </Typography>
+                    </Stack>
+                  )}
+                  {filtered.length ? (
+                    Array.from(new Set(filtered.map((t) => t.due.slice(0, 7)))).map((m) => (
+                      <React.Fragment key={m}>
+                        {block(
+                          new Date(m + '-01T12:00:00').toLocaleDateString('ru-RU', {
+                            year: 'numeric',
+                            month: 'long',
+                          }),
+                          filtered.filter((t) => t.due.startsWith(m)),
+                        )}
+                      </React.Fragment>
+                    ))
+                  ) : (
+                    <Alert severity="info">По выбранным условиям задач нет.</Alert>
+                  )}
+                </>
+              )}
+              {tab === 4 && (
+                <Paper variant="outlined" sx={panel}>
+                  <Typography variant="h6">Документы и история</Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Квитанции, протоколы и записи владельца. Чтобы приложить файл, откройте нужную задачу.
+                  </Typography>
+                  {!documents.some(({ t }) => match(t)) && (
+                    <Typography mt={2}>Пока нет записей по выбранным условиям.</Typography>
+                  )}
+                  {documents
+                    .filter(({ t }) => match(t))
+                    .map(({ t, e }) => (
+                      <Box
+                        key={e.id}
+                        sx={{ borderTop: 1, borderColor: 'divider', py: 2, mt: 1, overflowWrap: 'anywhere' }}
+                      >
+                        <Typography variant="caption">
+                          {label(byId(t.profile_id))} ·{' '}
+                          {new Date(e.created_at).toLocaleString('ru-RU', { timeZone: 'Asia/Irkutsk' })}
+                        </Typography>
+                        <Typography fontWeight={650}>
+                          {t.title} · {states[e.state]}
+                        </Typography>
+                        <Typography>{e.note}</Typography>
+                        <Button onClick={() => setDetail(t)}>К задаче</Button>
+                        {e.file_type && (
+                          <Button onClick={() => fetchFile(e).catch((err) => setError(errorText(err)))}>
+                            Скачать {e.file_type.toUpperCase()}
+                          </Button>
+                        )}
+                      </Box>
+                    ))}
+                </Paper>
+              )}
+              {tab === 5 && (
+                <>
+                  <Alert severity="info">
+                    Планировщик проверяет сроки с 09:00 по Иркутску. В дни за 14, 7, 3, 1 день, в день срока и
+                    при просрочке создаётся сводка в уведомлениях рабочего пространства. Доставка вне LMS
+                    зависит от настроек. Ответственный указан для справки, уведомление получает владелец.
+                  </Alert>
+                  {profiles
+                    .filter((p) => !filter || filter === p.id)
+                    .map((p) => (
+                      <Paper key={p.id} variant="outlined" sx={panel}>
+                        <Typography variant="h6">{label(p)}</Typography>
+                        <Typography>
+                          ИНН {p.inn} · {regimes[p.regime]} · контроль с {dateLabel(p.start)}
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          Ответственный — {p.responsible || 'владелец'}. Счетов — {p.accounts.length}.
+                          Проверка планировщика — {p.last_check ? dateLabel(p.last_check) : 'ожидается'}.
+                        </Typography>
+                        <Divider sx={{ my: 1.5 }} />
+                        <Stack {...row}>
+                          <Button onClick={() => setEditing(p)}>Изменить профиль</Button>
+                          {p.year < 2027 &&
+                            !profiles.some((v) => v.year === p.year + 1 && v.inn === p.inn) && (
+                              <Button onClick={() => setEditing(nextProfile(p))}>
+                                Настроить {p.year + 1} год
+                              </Button>
+                            )}
+                        </Stack>
+                      </Paper>
+                    ))}
+                </>
+              )}
+            </>
+          ))}
+        {data && (!profiles.length || tab === 2 || tab === 5) && <Reference today={today} />}
+        {!!old.length && (!profiles.length || tab === 5) && (
+          <Paper variant="outlined" sx={panel}>
+            <details>
+              <summary>Прежние отметки на этом устройстве · {old.length}</summary>
+              <Typography variant="body2" my={1}>
+                Старый календарь не сохранял ИНН. Сверьте отметки вручную перед закрытием задач.
+              </Typography>
+              {old.map((s, i) => (
+                <Typography variant="body2" key={i}>
+                  {s}
+                </Typography>
               ))}
-            </Stack>
-          </CardContent>
-        </Card>
-
-        <Card sx={{ mt: 3, border: '1px solid', borderColor: 'primary.light' }}>
-          <CardContent>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}><SwapHorizIcon color="primary" /><Typography variant="h6" fontWeight={700}>Переключение режима</Typography></Stack>
-            <Typography variant="body2" color="text.secondary">Для планирования смены режима ориентир — {nextSwitchDate}. Переход УСН ↔ ОСНО обычно планируется с начала нового года; для ПСН подается отдельное заявление на конкретный вид деятельности и срок патента. Перед подачей уведомления проверьте ограничения, лимиты доходов и региональные ставки.</Typography>
-          </CardContent>
-        </Card>
-      </Box>
+            </details>
+          </Paper>
+        )}
+        {data && (
+          <Typography variant="caption" color="text.secondary">
+            Плановые сроки для стандартных условий. Проверьте переносы, льготы и применимость форм. Задачи не
+            подтверждают отсутствие задолженности. Подпись и отправка — в официальных кабинетах.
+          </Typography>
+        )}
+      </Stack>
+      {editing && <ProfileForm initial={editing} accounts={accounts} close={close} saved={saved} />}
+      {draft && data && <TaskForm data={data} profileId={filter} close={close} saved={saved} />}
+      {detail && data && (
+        <TaskDetails
+          task={detail}
+          profile={byId(detail.profile_id)}
+          today={today}
+          close={close}
+          saved={saved}
+        />
+      )}
     </Layout>
   );
-};
-
-export default TaxCalendarPage;
+}

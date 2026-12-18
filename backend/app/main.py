@@ -22,6 +22,7 @@ from app.rate_limit import limiter
 from app.routers import (
     abonements,
     academy_ai,
+    accounting,
     ai_studio,
     admin_dashboard,
     admin_tools,
@@ -461,6 +462,7 @@ app.include_router(student_accounts.router, prefix="/api/v1/student-accounts", t
 app.include_router(projects.router, prefix="/api/v1/projects", tags=["projects"])
 app.include_router(agile.router, prefix="/api/v1/agile", tags=["agile"])
 app.include_router(smart_tables.router, prefix="/api/v1/smart-tables", tags=["smart_tables"])
+app.include_router(accounting.router, prefix="/api/v1/accounting", tags=["accounting"])
 app.include_router(finance.router, prefix="/api/v1/finance", tags=["finance"])
 app.include_router(passwords.router, prefix="/api/v1/passwords", tags=["passwords"])
 app.include_router(admin_tools.router, prefix="/api/v1/admin-tools", tags=["admin_tools"])

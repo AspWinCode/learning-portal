@@ -62,6 +62,9 @@ export function OwnerWorkspaceNotificationsTab({
                   {notification.body}
                 </Typography>
                 <Stack direction="row" spacing={1} flexWrap="wrap">
+                  {notification.kind === 'accounting' && (
+                    <Button size="small" variant="contained" href="/owner/tax-calendar">К срокам</Button>
+                  )}
                   {notification.task_id != null && (
                     <Button size="small" variant="contained" onClick={() => void onOpenTask(notification.task_id!)}>
                       Открыть задачу

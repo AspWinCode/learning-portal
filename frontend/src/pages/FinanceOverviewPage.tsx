@@ -91,6 +91,31 @@ const dateInputValue = (value?: string | null) => {
   return date.toISOString().slice(0, 10);
 };
 
+const paymentWarningText = (row: FinanceLedgerBankRow) => {
+  const match = row.possible_duplicate;
+  if (!match) return '';
+  return `У операций №${row.id} и №${match.id} совпадают ${match.by_phone ? 'телефон' : 'имя плательщика'}, сумма, счёт и дата. ` +
+    `Записи поступили в LMS с интервалом ${match.seconds} сек. ` +
+    (match.applied ? `Платёж №${match.id} уже зачислен. ` : '') +
+    'Сверьте обе операции с выпиской. Это могут быть две отдельные оплаты.';
+};
+
+const PaymentWarning = ({ row }: { row: FinanceLedgerBankRow }) => {
+  const [open, setOpen] = useState(false);
+  if (!row.possible_duplicate) return null;
+  return (
+    <>
+      <Chip size="small" color="warning" variant="outlined" label="Возможный дубль"
+        onClick={(event) => { event.stopPropagation(); setOpen(true); }} />
+      <Dialog open={open} onClose={() => setOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Возможный дубль платежа</DialogTitle>
+        <DialogContent>{paymentWarningText(row)}</DialogContent>
+        <DialogActions><Button onClick={() => setOpen(false)}>Закрыть</Button></DialogActions>
+      </Dialog>
+    </>
+  );
+};
+
 const renderCounterparty = (row: FinanceLedgerBankRow) => {
   const name = (row.counterparty_name || '').trim();
   const phone = (row.counterparty_phone || '').trim();
@@ -716,7 +741,7 @@ const FinanceOverviewPageContent: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const updated = await financeApi.updateTransaction(editingTransaction.id, {
+      await financeApi.updateTransaction(editingTransaction.id, {
         occurred_at: editTxDate ? `${editTxDate}T12:00:00Z` : null,
         account_id: Number(editTxAccountId),
         to_account_id: editTxDirection === 'transfer' ? Number(editTxToAccountId) : null,
@@ -727,7 +752,7 @@ const FinanceOverviewPageContent: React.FC = () => {
         counterparty_name: editTxCounterparty.trim() || null,
         description: editTxDescription.trim() || null,
       });
-      setJournalRows((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      await loadJournal();
       setEditingTransaction(null);
       setMessage('Операция обновлена');
       if (selectedTargetId) await loadModelData(selectedTargetId);
@@ -764,7 +789,7 @@ const FinanceOverviewPageContent: React.FC = () => {
 
     try {
       const updated = await financeApi.updateTransaction(rowId, payload);
-      setJournalRows((prev) => prev.map((item) => (item.id === rowId ? updated : item)));
+      setJournalRows((prev) => prev.map((item) => (item.id === rowId ? { ...updated, possible_duplicate: item.possible_duplicate } : item)));
 
       // Recompute dashboard/model data once after a short burst of inline
       // edits, rather than starting five requests for every changed cell.
@@ -784,7 +809,7 @@ const FinanceOverviewPageContent: React.FC = () => {
   const deleteJournalTransaction = async (rowId: number) => {
     if (!window.confirm('Удалить операцию? Это действие необратимо.')) return;
     await financeApi.deleteTransaction(rowId);
-    setJournalRows((prev) => prev.filter((row) => row.id !== rowId));
+    await loadJournal();
     if (selectedTargetId) await loadModelData(selectedTargetId);
   };
 
@@ -876,8 +901,8 @@ const FinanceOverviewPageContent: React.FC = () => {
 
   const handleIgnoreAssignment = async (row: FinanceLedgerBankRow) => {
     try {
-      const updated = await financeApi.ignoreTransactionAssignment(row.id);
-      setJournalRows((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      await financeApi.ignoreTransactionAssignment(row.id);
+      await loadJournal();
     } catch { /* silent */ }
   };
 
@@ -934,10 +959,10 @@ const FinanceOverviewPageContent: React.FC = () => {
     setSplitLoading(true);
     setError(null);
     try {
-      const updated = await financeApi.applyTransactionSplit(splitRow.id, {
+      await financeApi.applyTransactionSplit(splitRow.id, {
         splits: splitEntries.map((e) => ({ student_id: e.student!.id, amount: Math.round(parseFloat(e.amount) * 100) / 100 })),
       });
-      setJournalRows((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      await loadJournal();
       setMessage('Платёж разделён между учениками');
       setSplitDialogOpen(false);
       if (selectedTargetId) await loadModelData(selectedTargetId);
@@ -951,8 +976,8 @@ const FinanceOverviewPageContent: React.FC = () => {
   const handleCancelAssignment = async (row: FinanceLedgerBankRow) => {
     if (!window.confirm(`Отменить зачисление платежа ученику «${row.student_name || ''}»?`)) return;
     try {
-      const updated = await financeApi.cancelTransactionAssignment(row.id);
-      setJournalRows((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      await financeApi.cancelTransactionAssignment(row.id);
+      await loadJournal();
       setMessage('Зачисление отменено');
       if (selectedTargetId) await loadModelData(selectedTargetId);
     } catch (err: any) {
@@ -987,8 +1012,8 @@ const FinanceOverviewPageContent: React.FC = () => {
     setAssignLoading(true);
     setError(null);
     try {
-      const updated = await financeApi.applyTransactionToStudent(assignRow.id, { student_id: assignSelected.id });
-      setJournalRows((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      await financeApi.applyTransactionToStudent(assignRow.id, { student_id: assignSelected.id });
+      await loadJournal();
       setMessage(`Платёж зачислен ученику: ${assignSelected.full_name}`);
       setAssignDialogOpen(false);
       if (selectedTargetId) await loadModelData(selectedTargetId);
@@ -1027,7 +1052,7 @@ const FinanceOverviewPageContent: React.FC = () => {
       if (bulkArticleId) payload.article_id = Number(bulkArticleId);
       const ids = Array.from(selectedRowIds);
       const updated = await Promise.all(ids.map((id) => financeApi.updateTransaction(id, payload)));
-      setJournalRows((prev) => prev.map((item) => updated.find((u) => u.id === item.id) || item));
+      setJournalRows((prev) => prev.map((item) => ({ ...item, ...updated.find((u) => u.id === item.id), possible_duplicate: item.possible_duplicate })));
       setMessage(`Обновлено операций: ${updated.length}`);
       setSelectedRowIds(new Set());
       setBulkTargetId('');
@@ -1861,6 +1886,7 @@ const FinanceOverviewPageContent: React.FC = () => {
                     </Stack>
                   </Stack>
 
+                  <PaymentWarning row={row} />
                   {!isPwaJournal && (
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
                     <Chip size="small" label={row.target_name || 'Проект не выбран'} variant={row.target_id ? 'filled' : 'outlined'} />
@@ -2124,7 +2150,7 @@ const FinanceOverviewPageContent: React.FC = () => {
                     />
                   )}
                 </TableCell>
-                <TableCell>{directionLabel(row.direction)}</TableCell>
+                <TableCell><Stack spacing={0.5} alignItems="flex-start"><span>{directionLabel(row.direction)}</span><PaymentWarning row={row} /></Stack></TableCell>
                 <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>
                   <Stack direction="row" spacing={0.5} alignItems="center">
                     {matchStatusChip(row)}
@@ -2778,6 +2804,7 @@ const FinanceOverviewPageContent: React.FC = () => {
         <DialogTitle>Зачислить платёж ученику</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
+            {assignRow?.possible_duplicate && <Alert severity="warning">{paymentWarningText(assignRow)}</Alert>}
             {assignRow && (
               <Alert severity="info" sx={{ '& .MuiAlert-message': { overflow: 'hidden' } }}>
                 {rub(assignRow.amount)} от {assignRow.counterparty_name || assignRow.counterparty_phone || 'неизвестного плательщика'}
@@ -2811,6 +2838,7 @@ const FinanceOverviewPageContent: React.FC = () => {
         <DialogTitle>Разделить платёж между учениками</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
+            {splitRow?.possible_duplicate && <Alert severity="warning">{paymentWarningText(splitRow)}</Alert>}
             {splitRow && (
               <Alert severity="info" sx={{ '& .MuiAlert-message': { overflow: 'hidden' } }}>
                 {rub(splitRow.amount)} от {splitRow.counterparty_name || splitRow.counterparty_phone || 'неизвестного плательщика'}

@@ -96,6 +96,7 @@ from app.schemas.finance import (
 )
 from app.services.finance_metric_engine import compute_metric_formula
 from app.services.finance_templates import get_template
+from app.services.payment_warnings import payment_warnings
 from app.services.finance_ledger import apply_recognition_rules, find_cross_source_ledger_duplicate, journal_page
 from app.services.student_account_finance import create_student_account as finance_create_student_account
 from app.services.bank_operation import apply_bank_operation_to_student as bank_operation_apply
@@ -3122,6 +3123,7 @@ async def list_finance_transactions(
 
     items: List[FinanceTransaction] = journal_page(db, q, limit)
 
+    warnings = payment_warnings(db, items)
     bank_status_map = _bank_transaction_status_map(db, [tx.bank_operation_id for tx in items])
     student_name_map = _student_name_map(db, [tx.student_id for tx in items])
 
@@ -3135,6 +3137,7 @@ async def list_finance_transactions(
         rows.append(
             FinanceLedgerBankRow(
                 id=tx.id,
+                possible_duplicate=warnings.get(tx.id),
                 occurred_at=tx.occurred_at,
                 amount=float(tx.amount or 0.0),
                 direction="transfer" if tx.transfer_group_id else str(getattr(tx.direction, "value", tx.direction)),

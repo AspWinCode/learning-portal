@@ -69,7 +69,15 @@ class FinanceTransactionApplySplitRequest(BaseModel):
     splits: List[FinanceTransactionSplitItem]
 
 
+class PaymentWarning(BaseModel):
+    id: int
+    by_phone: bool
+    seconds: int
+    applied: bool
+
+
 class FinanceLedgerBankRow(BaseModel):
+    possible_duplicate: Optional[PaymentWarning] = None
     id: int
     occurred_at: Optional[datetime] = None
     amount: float

@@ -864,6 +864,7 @@ export interface AccountTemplate {
 
 // Unified Finance Ledger row for bank operations
 export interface FinanceLedgerBankRow {
+  possible_duplicate?: { id: number; by_phone: boolean; seconds: number; applied: boolean } | null;
   id: number;
   occurred_at?: string | null;
   amount: number;

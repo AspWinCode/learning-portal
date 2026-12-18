@@ -103,3 +103,5 @@ yarn-error.log*
 backups/
 .env.backup
 
+frontend/test-results/
+frontend/playwright-report/

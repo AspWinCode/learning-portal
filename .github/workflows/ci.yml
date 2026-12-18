@@ -48,3 +48,14 @@ jobs:
         run: npm run build
       - name: Audit frontend dependencies
         run: npm audit --audit-level=critical
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install E2E dependencies
+        run: |
+          python -m pip install -r ../backend/requirements.txt
+          npx playwright install --with-deps --only-shell chromium
+      - name: E2E login (Chromium + FastAPI)
+        run: npm run test:e2e

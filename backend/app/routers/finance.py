@@ -96,7 +96,7 @@ from app.schemas.finance import (
 )
 from app.services.finance_metric_engine import compute_metric_formula
 from app.services.finance_templates import get_template
-from app.services.finance_ledger import apply_recognition_rules, find_cross_source_ledger_duplicate
+from app.services.finance_ledger import apply_recognition_rules, find_cross_source_ledger_duplicate, journal_page
 from app.services.student_account_finance import create_student_account as finance_create_student_account
 from app.services.bank_operation import apply_bank_operation_to_student as bank_operation_apply
 from app.services.payment_status import get_payment_status_summary
@@ -3120,7 +3120,7 @@ async def list_finance_transactions(
     if date_to is not None:
         q = q.filter(FinanceTransaction.occurred_at <= datetime.combine(date_to, datetime.max.time(), tzinfo=timezone.utc))
 
-    items: List[FinanceTransaction] = q.limit(limit).all()
+    items: List[FinanceTransaction] = journal_page(db, q, limit)
 
     bank_status_map = _bank_transaction_status_map(db, [tx.bank_operation_id for tx in items])
     student_name_map = _student_name_map(db, [tx.student_id for tx in items])

@@ -115,6 +115,24 @@ def is_generic_counterparty(name: Optional[str]) -> bool:
     return any(marker in normalized for marker in _GENERIC_MARKERS)
 
 
+def has_payer_phone(phone: Optional[str]) -> bool:
+    return 10 <= len(normalize_phone_digits(phone)) <= 15 and not re.search(r"[^+0-9() .\s-]", phone or "")
+
+
+def has_client_identity(name: Optional[str], phone: Optional[str]) -> bool:
+    if has_payer_phone(phone):
+        return True
+    value = normalize_payer_name(name)
+    if is_generic_counterparty(value) or re.search(
+        r"\b(ооо|оао|зао|пао|ао|банк|bank|перевод|оплата|зачисление|платеж|платёж|сбп|клиент|без имени|не указан|физическое лицо)\b", value
+    ):
+        return False
+    parts = value.replace(".", " ").split()
+    return 2 <= len(parts) <= 5 and any(len(p) > 1 for p in parts) and all(
+        all(word.isalpha() for word in part.split("-")) for part in parts
+    )
+
+
 def normalize_purpose(text: Optional[str]) -> str:
     return " ".join((text or "").lower().split())
 

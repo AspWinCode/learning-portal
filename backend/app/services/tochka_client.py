@@ -315,7 +315,7 @@ def _counterparty_keys(direction: str) -> Tuple[List[str], List[str], List[str],
     return (
         ["Debtor", "debtor", "DebtorParty", "debtorParty", "payer", "Payer", "remitter", "Remitter", "payerAccount", "PayerAccount", "debtorAccount", "DebtorAccount"],
         ["payerName", "payer_name", "PayerName", "debtorName", "DebtorName"],
-        ["payerPhone", "payer_phone", "PayerPhone", "debtorPhone", "DebtorPhone"],
+        ["payerMobileNumber", "PayerMobileNumber", "payerPhone", "payer_phone", "PayerPhone", "debtorPhone", "DebtorPhone"],
         ["DebtorAgent", "debtorAgent"],
     )
 
@@ -338,7 +338,7 @@ def _extract_counterparty_phone(tx: Dict[str, Any], direction: str) -> str:
     phone = _extract_phone_from_transaction_text(tx)
     if phone:
         return phone
-    return _extract_phone_from_party(_get_any(tx, agent_keys))
+    return _extract_phone_from_party(_get_any(tx, agent_keys)) if direction == "expense" else ""
 
 
 def extract_incoming_transactions(statement: Dict[str, Any]) -> List[Dict[str, Any]]:

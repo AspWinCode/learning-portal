@@ -26,7 +26,7 @@ from app.models import (
     LegoPayment,
     StudentAccountTransaction,
 )
-from app.services.bank_identity import is_generic_counterparty, normalize_bank_operation_date
+from app.services.bank_identity import has_payer_phone, is_generic_counterparty, normalize_bank_operation_date
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +57,9 @@ def plan_generic_income_hides(rows: Iterable) -> List[Tuple[int, int]]:
     generics = []
     for row in rows:
         name = (row.payer_name or "").strip()
+        if has_payer_phone(getattr(row, "payer_phone", None)):
+            reals.append(row)
+            continue
         if not name:
             continue
         (generics if is_generic_counterparty(name) else reals).append(row)
@@ -66,7 +69,8 @@ def plan_generic_income_hides(rows: Iterable) -> List[Tuple[int, int]]:
             (_arrival_gap_seconds(g, r), g.id, r.id, g, r)
             for g in generics
             for r in reals
-            if _arrival_gap_seconds(g, r) <= PAIR_WINDOW_SECONDS
+            if getattr(g, "tochka_account_id", None) == getattr(r, "tochka_account_id", None)
+            and _arrival_gap_seconds(g, r) <= PAIR_WINDOW_SECONDS
         ),
         key=lambda item: item[:3],
     )

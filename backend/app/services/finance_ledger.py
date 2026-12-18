@@ -16,7 +16,43 @@ from app.models import (
     FinanceTransaction,
     FinanceTransactionDirection,
     FinanceTransactionStatus,
+    LegoPayment,
+    StudentAccountTransaction,
 )
+from app.services.bank_identity import has_client_identity
+
+
+def journal_page(db, query, limit: int):
+    # Some payments only carry the applied flag in bank_transactions.
+    linked = or_(
+        db.query(BankTransaction.id).filter(
+            BankTransaction.operation_id == FinanceTransaction.bank_operation_id,
+            BankTransaction.status == BankTransactionStatus.APPLIED.value,
+        ).exists(),
+        db.query(StudentAccountTransaction.id).filter(
+            StudentAccountTransaction.finance_transaction_id == FinanceTransaction.id
+        ).exists(),
+        db.query(LegoPayment.id).filter(LegoPayment.finance_transaction_id == FinanceTransaction.id).exists(),
+    )
+    return journal_rows(query.add_columns(linked).yield_per(500), limit)
+
+
+def journal_rows(rows, limit: int):
+    # Filter before counting the page. Keep applied entries for the audit trail.
+    result = []
+    for tx, linked in rows:
+        if (
+            not linked
+            and tx.bank_source == "tochka"
+            and tx.direction == FinanceTransactionDirection.INCOME
+            and tx.status != FinanceTransactionStatus.APPLIED
+            and not has_client_identity(tx.counterparty_name, tx.counterparty_phone)
+        ):
+            continue
+        result.append(tx)
+        if len(result) >= limit:
+            break
+    return result
 
 
 def _get_finance_account_id(db: Session, code: str) -> Optional[int]:

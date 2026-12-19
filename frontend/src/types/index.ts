@@ -900,6 +900,11 @@ export interface FinanceLedgerBankRow {
   bank_transaction_status?: string | null;
 }
 
+export type FinanceReviewSuggestion =
+  | { kind: 'student'; reason: string; student: { id: number; name: string } }
+  | { kind: 'article'; reason: string; article: { id: number; name: string } }
+  | { kind: 'ambiguous' | 'none'; reason: string };
+
 /** Строка транзакции журнала для дашборда личных финансов (по target). */
 export interface FinanceLedgerTransactionRow {
   id: number;

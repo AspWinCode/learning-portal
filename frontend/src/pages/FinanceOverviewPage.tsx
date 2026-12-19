@@ -7,6 +7,7 @@ import {
   Button,
   Checkbox,
   Chip,
+  Collapse,
   Dialog,
   DialogActions,
   DialogContent,
@@ -56,6 +57,8 @@ import {
 } from '@mui/icons-material';
 import Layout from '../components/Layout';
 import FinanceCommandCenter from '../components/FinanceCommandCenter';
+import { useAuth } from '../contexts/AuthContext';
+import { hasPermission } from '../utils/permissions';
 import { financeApi, studentsApi } from '../services/api';
 import type {
   BudgetEntry,
@@ -70,13 +73,36 @@ import type {
   UnitEconomicsResponse,
 } from '../types';
 import { transliterate } from '../utils/transliterate';
+import { extractApiError } from '../utils/extractApiError';
 
 type TargetOption = { id: number; code: string; name: string; is_active?: boolean };
 type AccountOption = { id: number; code: string; name: string; owner_scope?: string; is_active?: boolean };
+type ExpensePreset = { label: string; targetId: number; accountId: number; articleId: number };
+const PRESET_LIMIT = 5;
+const JOURNAL_LIMIT = 5000;
+const presetIdentity = (preset: ExpensePreset) => `${preset.targetId}:${preset.accountId}:${preset.articleId}`;
+
+const readPresets = (key: string): ExpensePreset[] => {
+  if (!key) return [];
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(value) ? value.filter((row): row is ExpensePreset =>
+      row && typeof row.label === 'string' && row.label.trim().length > 0 && row.label.length <= 48 &&
+      Number.isSafeInteger(row.targetId) && row.targetId > 0 &&
+      Number.isSafeInteger(row.accountId) && row.accountId > 0 &&
+      Number.isSafeInteger(row.articleId) && row.articleId > 0) : [];
+  } catch {
+    return [];
+  }
+};
+
 type FinanceTab = 'overview' | 'dashboard' | 'models' | 'budget' | 'articles' | 'journal' | 'unit' | 'report';
 
-const currentMonth = () => new Date().toISOString().slice(0, 7);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+const currentMonth = () => today().slice(0, 7);
 
 const money = (value: number | null | undefined) =>
   new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value || 0));
@@ -148,6 +174,8 @@ const flattenTree = (items: FinanceArticleTreeItem[], level = 0): Array<FinanceA
 const FinanceOverviewPageContent: React.FC = () => {
   const theme = useTheme();
   const location = useLocation();
+  const { user } = useAuth();
+  const canManageFinance = hasPermission(user, 'finance.manage');
   const isJournalMobile = useMediaQuery(theme.breakpoints.down('md'));
   const isJournalCompact = useMediaQuery(theme.breakpoints.down('lg')); // md–lg: скрываем второстепенные колонки
   const isPwaJournal = useMemo(() => {
@@ -155,7 +183,7 @@ const FinanceOverviewPageContent: React.FC = () => {
     const hasPwaSession = typeof window !== 'undefined' && sessionStorage.getItem('pwa_mode') === '1';
     return isJournalMobile && (hasPwaQuery || hasPwaSession);
   }, [isJournalMobile, location.search]);
-  const [tab, setTab] = useState<FinanceTab>('overview');
+  const [tab, setTab] = useState<FinanceTab>('journal');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -171,6 +199,8 @@ const FinanceOverviewPageContent: React.FC = () => {
   const [metrics, setMetrics] = useState<MetricDefinition[]>([]);
   const [widgets, setWidgets] = useState<DashboardWidgetComputed[]>([]);
   const [budget, setBudget] = useState<BudgetEntry[]>([]);
+  const [loadedBudgetKey, setLoadedBudgetKey] = useState<string | null>(null);
+  const modelDataRequest = useRef(0);
   const [period, setPeriod] = useState(currentMonth());
 
   const [modelDialogOpen, setModelDialogOpen] = useState(false);
@@ -215,8 +245,9 @@ const FinanceOverviewPageContent: React.FC = () => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
   });
   const [journalTo, setJournalTo] = useState(today());
-  const [journalTargetFilter, setJournalTargetFilter] = useState<'all' | number>('all');
-  const [journalModelFilter, setJournalModelFilter] = useState<number | ''>('');
+  const [journalTargetFilter, setJournalTargetFilter] = useState<'all' | 'unassigned' | number>('all');
+  const [journalFiltersOpen, setJournalFiltersOpen] = useState(false);
+  const journalRequest = useRef(0);
   const [journalDirectionFilter, setJournalDirectionFilter] = useState<'all' | 'income' | 'expense' | 'transfer'>('all');
   const [journalAccountFilter, setJournalAccountFilter] = useState<'all' | number>('all');
   const [unclassifiedOnly, setUnclassifiedOnly] = useState(false);
@@ -256,6 +287,19 @@ const FinanceOverviewPageContent: React.FC = () => {
   const [manualArticleId, setManualArticleId] = useState<number | ''>('');
   const [manualTargetId, setManualTargetId] = useState<number | ''>('');
   const [manualDescription, setManualDescription] = useState('');
+  const [manualAdvancedOpen, setManualAdvancedOpen] = useState(false);
+  const [manualPresetName, setManualPresetName] = useState<string | null>(null);
+  const [manualPresetProblem, setManualPresetProblem] = useState<string | null>(null);
+  const [manualSaving, setManualSaving] = useState(false);
+  const manualInFlight = useRef(false);
+  const presetStorageKey = user?.id ? `finance.quick-expenses.v1.${user.id}` : '';
+  const [storedPresets, setStoredPresets] = useState<{ key: string; items: ExpensePreset[] }>({ key: '', items: [] });
+  const expensePresets = useMemo(() => storedPresets.key === presetStorageKey ? storedPresets.items : [], [storedPresets, presetStorageKey]);
+
+  useEffect(() => {
+    setStoredPresets({ key: presetStorageKey, items: readPresets(presetStorageKey) });
+  }, [presetStorageKey]);
+
   const [editingTransaction, setEditingTransaction] = useState<FinanceLedgerBankRow | null>(null);
   const [editTxAccountId, setEditTxAccountId] = useState<number | ''>('');
   const [editTxToAccountId, setEditTxToAccountId] = useState<number | ''>('');
@@ -329,6 +373,7 @@ const FinanceOverviewPageContent: React.FC = () => {
   };
 
   const loadModelData = async (targetId: number) => {
+    const request = ++modelDataRequest.current;
     setError(null);
     try {
       const [tree, articleList, metricList, budgetList, computedWidgets] = await Promise.all([
@@ -338,6 +383,8 @@ const FinanceOverviewPageContent: React.FC = () => {
         financeApi.listBudget({ target_id: targetId, period }),
         financeApi.computeDashboard(period),
       ]);
+      if (request !== modelDataRequest.current) return;
+      setLoadedBudgetKey(`${targetId}:${period}`);
       setArticleTree(tree);
       setArticles(articleList);
       // The journal uses the global article list for its dropdowns. Keep the
@@ -351,6 +398,8 @@ const FinanceOverviewPageContent: React.FC = () => {
       setBudget(budgetList);
       setWidgets(computedWidgets.filter((widget) => !widget.target_id || widget.target_id === targetId));
     } catch (err: any) {
+      if (request !== modelDataRequest.current) return;
+      setLoadedBudgetKey(null);
       setError(err?.response?.data?.detail || err?.message || 'Не удалось загрузить данные финансовой модели');
       setArticleTree([]);
       setArticles([]);
@@ -361,28 +410,32 @@ const FinanceOverviewPageContent: React.FC = () => {
   };
 
   const loadJournal = async () => {
+    const request = ++journalRequest.current;
     setJournalLoading(true);
     setError(null);
-    const effectiveTargetFilter = journalTargetFilter === 'all' ? null : journalTargetFilter;
+    const effectiveTargetFilter = typeof journalTargetFilter === 'number' ? journalTargetFilter : null;
     const effectiveAccountFilter = journalAccountFilter === 'all' ? null : journalAccountFilter;
     try {
       const rows = await financeApi.listJournalTransactions({
         unclassified_only: unclassifiedOnly,
         target_ids: effectiveTargetFilter ? [effectiveTargetFilter] : undefined,
-        include_unassigned_targets: Boolean(effectiveTargetFilter),
         account_ids: effectiveAccountFilter ? [effectiveAccountFilter] : undefined,
         direction: journalDirectionFilter === 'all' ? undefined : journalDirectionFilter,
         date_from: journalFrom || undefined,
         date_to: journalTo || undefined,
-        limit: 5000,
+        limit: JOURNAL_LIMIT,
       });
-      setJournalRows(rows);
-      setSelectedRowIds(new Set());
+      if (request === journalRequest.current) {
+        setJournalRows(rows);
+        setSelectedRowIds(new Set());
+      }
     } catch (err: any) {
-      setError(err?.response?.data?.detail || err?.message || 'Не удалось загрузить журнал операций');
-      setJournalRows([]);
+      if (request === journalRequest.current) {
+        setError(err?.response?.data?.detail || err?.message || 'Не удалось загрузить журнал операций');
+        setJournalRows([]);
+      }
     } finally {
-      setJournalLoading(false);
+      if (request === journalRequest.current) setJournalLoading(false);
     }
   };
 
@@ -431,14 +484,14 @@ const FinanceOverviewPageContent: React.FC = () => {
   useEffect(() => {
     if (selectedTargetId) {
       loadModelData(selectedTargetId);
-      setJournalTargetFilter(selectedTargetId);
     } else {
+      modelDataRequest.current++;
+      setLoadedBudgetKey(null);
       setArticleTree([]);
       setArticles([]);
       setMetrics([]);
       setBudget([]);
       setWidgets([]);
-      setJournalTargetFilter('all');
     }
   }, [selectedTargetId, period]);
 
@@ -658,16 +711,16 @@ const FinanceOverviewPageContent: React.FC = () => {
   };
 
   const saveBudget = async () => {
-    if (!selectedTargetId) return;
+    if (!selectedTargetId || loadedBudgetKey !== `${selectedTargetId}:${period}`) return;
+    const request = modelDataRequest.current;
     setLoading(true);
     setError(null);
     try {
-      const entries = budgetArticles.map((article) => ({
-        article_id: article.id,
-        amount_plan: budgetMap.get(article.id) || 0,
-      }));
+      const availableIds = new Set(budgetArticles.map((article) => article.id));
+      const entries = budget.filter((entry) => availableIds.has(entry.article_id) && entry.has_plan !== false)
+        .map((entry) => ({ article_id: entry.article_id, amount_plan: entry.amount_plan }));
       const saved = await financeApi.saveBudget({ target_id: selectedTargetId, period, entries });
-      setBudget(saved);
+      if (request === modelDataRequest.current) setBudget(saved);
       setMessage('Бюджет сохранен');
     } catch (err: any) {
       setError(err?.response?.data?.detail || err?.message || 'Не удалось сохранить бюджет');
@@ -680,7 +733,7 @@ const FinanceOverviewPageContent: React.FC = () => {
     setBudget((prev) => {
       const existing = prev.find((entry) => entry.article_id === articleId);
       if (existing) {
-        return prev.map((entry) => (entry.article_id === articleId ? { ...entry, amount_plan: amount } : entry));
+        return prev.map((entry) => (entry.article_id === articleId ? { ...entry, amount_plan: amount, has_plan: true } : entry));
       }
       return [
         ...prev,
@@ -690,16 +743,75 @@ const FinanceOverviewPageContent: React.FC = () => {
           article_id: articleId,
           period,
           amount_plan: amount,
+          has_plan: true,
         },
       ];
     });
   };
 
-  const createManualOperation = async () => {
-    if (!manualAccountId || !manualAmount || Number(manualAmount) <= 0) return;
-    if (manualDirection === 'transfer' && !manualToAccountId) return;
-    setLoading(true);
+  const manualArticlesFor = (target: number | '', direction: 'income' | 'expense' | 'transfer') =>
+    allArticles.filter((article) => article.direction === direction &&
+      (!article.target_id || article.target_id === target));
+
+  const openManualOperation = (direction: 'income' | 'expense' | 'transfer', preset?: ExpensePreset) => {
+    if (!canManageFinance) return;
+    const target = typeof journalTargetFilter === 'number' ? journalTargetFilter : '';
+    setManualTargetId(preset?.targetId ?? target);
+    setManualAccountId(preset?.accountId ??
+      (typeof journalAccountFilter === 'number' && accounts.some((account) => account.id === journalAccountFilter)
+        ? journalAccountFilter
+        : ''));
+    setManualToAccountId('');
+    setManualArticleId(preset?.articleId ?? '');
+    setManualAmount('');
+    setManualDirection(direction);
+    setManualDate(today());
+    setManualDescription('');
+    setManualAdvancedOpen(false);
+    setManualPresetName(null);
+    setManualPresetProblem(null);
     setError(null);
+    setManualDialogOpen(true);
+  };
+
+  const persistExpensePresets = (items: ExpensePreset[]) => {
+    if (!presetStorageKey) return false;
+    try {
+      localStorage.setItem(presetStorageKey, JSON.stringify(items));
+      setStoredPresets({ key: presetStorageKey, items });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const activeExpensePresets = expensePresets.filter((preset) =>
+    preset.targetId === journalTargetFilter && accounts.some((account) => account.id === preset.accountId) &&
+    manualArticlesFor(preset.targetId, 'expense').some((article) => article.id === preset.articleId));
+  const removableExpensePresets = expensePresets.filter((preset) => preset.targetId === journalTargetFilter);
+
+  const manualPreset = manualDirection === 'expense' && manualTargetId !== '' && manualAccountId !== '' &&
+    manualArticleId !== '' && presetStorageKey
+    ? { targetId: manualTargetId, accountId: manualAccountId, articleId: manualArticleId }
+    : null;
+  const manualPresetSave = manualPreset && manualPresetName !== null
+    ? { ...manualPreset, label: manualPresetName.trim() }
+    : null;
+  const manualPresetLimitReached = manualPresetSave !== null &&
+    !expensePresets.some((preset) => presetIdentity(preset) === presetIdentity(manualPresetSave)) &&
+    expensePresets.filter((preset) => preset.targetId === manualPresetSave.targetId).length >= PRESET_LIMIT;
+  const manualValid = canManageFinance && manualAccountId !== '' && Number.isFinite(Number(manualAmount)) &&
+    Number(manualAmount) > 0 && manualDate !== '' &&
+    (manualDirection !== 'transfer' || (manualToAccountId !== '' && manualToAccountId !== manualAccountId)) &&
+    (manualArticleId === '' || manualArticlesFor(manualTargetId, manualDirection).some((article) => article.id === manualArticleId)) &&
+    (manualPresetName === null || (manualPresetSave !== null && manualPresetSave.label.length > 0 && !manualPresetLimitReached));
+
+  const createManualOperation = async () => {
+    if (!manualValid || manualInFlight.current) return;
+    manualInFlight.current = true;
+    setManualSaving(true);
+    setError(null);
+    setManualPresetProblem(null);
     try {
       await financeApi.createManualTransaction({
         account_id: Number(manualAccountId),
@@ -711,14 +823,19 @@ const FinanceOverviewPageContent: React.FC = () => {
         description: manualDescription.trim() || null,
         to_account_id: manualDirection === 'transfer' ? Number(manualToAccountId) : null,
       });
+      const templateSaved = !manualPresetSave || persistExpensePresets([
+        ...expensePresets.filter((preset) => presetIdentity(preset) !== presetIdentity(manualPresetSave)),
+        manualPresetSave,
+      ]);
       setManualDialogOpen(false);
       await loadJournal();
       if (selectedTargetId) await loadModelData(selectedTargetId);
-      setMessage('Операция добавлена');
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || err?.message || 'Не удалось добавить операцию');
+      setMessage(templateSaved ? 'Операция добавлена' : 'Операция добавлена, но шаблон не удалось сохранить в этом браузере');
+    } catch (err: unknown) {
+      setManualPresetProblem(extractApiError(err, 'Не удалось добавить операцию'));
     } finally {
-      setLoading(false);
+      manualInFlight.current = false;
+      setManualSaving(false);
     }
   };
 
@@ -861,28 +978,23 @@ const FinanceOverviewPageContent: React.FC = () => {
     return rows;
   }, [journalRows, journalSort]);
 
-  const unassignedCount = useMemo(() => journalRows.filter(needsAssignment).length, [journalRows]);
-
-  const displayedJournalRows = useMemo(() => {
-    let rows = needsAssignmentOnly ? sortedJournalRows.filter(needsAssignment) : sortedJournalRows;
-    if (journalModelFilter !== '') {
-      const m = models.find((item) => item.id === Number(journalModelFilter));
-      if (m?.target_id) {
-        rows = rows.filter((row) => row.target_id === m.target_id);
-      }
-    }
-    return rows;
-  }, [sortedJournalRows, needsAssignmentOnly, journalModelFilter, models]);
+  const scopedJournalRows = useMemo(() => sortedJournalRows.filter((row) =>
+    journalTargetFilter === 'all' ||
+    (journalTargetFilter === 'unassigned' ? row.target_id == null : row.target_id === journalTargetFilter)),
+  [sortedJournalRows, journalTargetFilter]);
+  const unassignedCount = useMemo(() => scopedJournalRows.filter(needsAssignment).length, [scopedJournalRows]);
+  const displayedJournalRows = useMemo(() =>
+    needsAssignmentOnly ? scopedJournalRows.filter(needsAssignment) : scopedJournalRows,
+  [needsAssignmentOnly, scopedJournalRows]);
 
   const journalTotals = useMemo(() => {
-    let income = 0, expense = 0, transfer = 0;
+    let income = 0, expense = 0;
     for (const row of displayedJournalRows) {
       const amt = Math.abs(row.amount);
       if (row.direction === 'income') income += amt;
       else if (row.direction === 'expense') expense += amt;
-      else if (row.direction === 'transfer') transfer += amt;
     }
-    return { income, expense, transfer, net: income - expense };
+    return { income, expense, net: income - expense };
   }, [displayedJournalRows]);
 
   const toggleJournalSort = (field: 'occurred_at' | 'amount') => {
@@ -1065,16 +1177,6 @@ const FinanceOverviewPageContent: React.FC = () => {
     }
   };
 
-  const handleManualModelSelect = (value: number | '') => {
-    setSelectedModelId(value);
-    const model = models.find((item) => item.id === value);
-    setManualTargetId(model?.target_id ?? '');
-  };
-
-  const handleJournalModelFilter = (value: number | '') => {
-    setJournalModelFilter(value);
-  };
-
   const renderModelSelector = () => (
     <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', md: 'center' }}>
       <TextField
@@ -1231,10 +1333,14 @@ const FinanceOverviewPageContent: React.FC = () => {
   );
 
   const renderBudget = () => {
+    if (selectedTargetId && loadedBudgetKey !== `${selectedTargetId}:${period}`) {
+      return <Alert severity="info">Бюджет выбранного проекта ещё не загружен.</Alert>;
+    }
     // factMap: article_id → amount_fact из последнего загруженного budget
     const factMap = new Map<number, number>(
       budget.map((entry) => [entry.article_id, entry.amount_fact ?? 0])
     );
+    const plannedIds = new Set(budget.filter((entry) => entry.has_plan !== false).map((entry) => entry.article_id));
 
     const incomePlan = budgetArticles
       .filter((a) => a.direction === 'income')
@@ -1254,6 +1360,7 @@ const FinanceOverviewPageContent: React.FC = () => {
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} justifyContent="space-between" sx={{ mb: 1.5 }}>
           <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
             <Typography variant="h6">Бюджет</Typography>
+            {selectedModel && <Chip size="small" label={selectedModel.target_name || selectedModel.name} />}
             <Typography variant="body2" color="success.main">
               Доход: план {money(incomePlan)} / факт {money(incomeFact)}
             </Typography>
@@ -1281,6 +1388,7 @@ const FinanceOverviewPageContent: React.FC = () => {
           <TableBody>
             {budgetArticles.map((article) => {
               const plan = budgetMap.get(article.id) ?? 0;
+              const hasPlan = plannedIds.has(article.id);
               const fact = factMap.get(article.id) ?? 0;
               const diff = fact - plan;
               // Для доходов: перевыполнение (факт > план) — хорошо (зелёный)
@@ -1300,7 +1408,8 @@ const FinanceOverviewPageContent: React.FC = () => {
                     <TextField
                       size="small"
                       type="number"
-                      value={plan}
+                      value={hasPlan ? plan : ''}
+                      placeholder="Нет плана"
                       onChange={(event) => setBudgetAmount(article.id, Number(event.target.value || 0))}
                       inputProps={{ min: 0, step: 0.01, style: { textAlign: 'right' } }}
                       sx={{ width: 140 }}
@@ -1313,7 +1422,7 @@ const FinanceOverviewPageContent: React.FC = () => {
                   </TableCell>
                   <TableCell align="right">
                     <Typography variant="body2" color={diffColor}>
-                      {diff === 0 ? '—' : (diff > 0 ? '+' : '') + money(diff)}
+                      {!hasPlan || diff === 0 ? '—' : (diff > 0 ? '+' : '') + money(diff)}
                     </Typography>
                   </TableCell>
                 </TableRow>
@@ -1566,213 +1675,142 @@ const FinanceOverviewPageContent: React.FC = () => {
 
   const renderJournal = () => (
     <Stack spacing={isPwaJournal ? 1 : 2}>
-      <Paper variant="outlined" sx={{ p: { xs: 1, sm: 2 }, borderRadius: 1 }}>
-        <Stack
-          direction={{ xs: 'column', lg: 'row' }}
-          spacing={isPwaJournal ? 1 : 1.5}
-          alignItems={{ xs: 'stretch', lg: 'center' }}
-          sx={{ flexWrap: { lg: 'wrap' }, rowGap: isPwaJournal ? 1 : 1.5 }}
-        >
-          {isPwaJournal && (
-            <Stack direction="row" justifyContent="space-between" alignItems="center">
-              <Box>
-                <Typography variant="h6" sx={{ fontWeight: 800, lineHeight: 1.1 }}>
-                  Журнал
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  {journalRows.length} операций
-                </Typography>
-              </Box>
-              <Stack direction="row" spacing={0.5}>
-                <Tooltip title="Синхронизировать">
-                  <IconButton
-                    size="small"
+      <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, borderRadius: 1 }}>
+        <Stack spacing={1.5}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+            <FormControl size="small" sx={{ minWidth: { sm: 210 } }}>
+              <InputLabel id="journal-project-label">Проект журнала</InputLabel>
+              <Select
+                labelId="journal-project-label"
+                label="Проект журнала"
+                value={journalTargetFilter}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setSelectedRowIds(new Set());
+                  setJournalTargetFilter(value === 'all' || value === 'unassigned' ? value : Number(value));
+                }}
+              >
+                <MenuItem value="all">Все проекты</MenuItem>
+                <MenuItem value="unassigned">Без проекта</MenuItem>
+                {targets.map((target) => (
+                  <MenuItem key={target.id} value={target.id}>{target.name}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            {canManageFinance && (
+              <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                <Button startIcon={<Add />} variant="contained" onClick={() => openManualOperation('expense')}>
+                  Расход
+                </Button>
+                <Button variant="outlined" onClick={() => openManualOperation('income')}>Доход</Button>
+                <Button variant="outlined" onClick={() => openManualOperation('transfer')}>Перевод</Button>
+              </Stack>
+            )}
+            {isJournalMobile && (
+              <Button size="small" onClick={() => setJournalFiltersOpen((open) => !open)}
+                aria-expanded={journalFiltersOpen} aria-controls="journal-filter-panel">
+                {journalFiltersOpen ? 'Скрыть фильтры' : 'Фильтры'}
+              </Button>
+            )}
+          </Stack>
+          {canManageFinance && removableExpensePresets.length > 0 && (
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+              <Typography variant="caption" color="text.secondary">Быстрые расходы</Typography>
+              {removableExpensePresets.map((preset) => (
+                <Stack key={presetIdentity(preset)} direction="row" alignItems="center">
+                  <Button size="small" variant="outlined" onClick={() => openManualOperation('expense', preset)}
+                    disabled={!activeExpensePresets.includes(preset)}
+                    title={!activeExpensePresets.includes(preset) ? 'Счёт или статья больше недоступны' : undefined}>
+                    {preset.label}
+                  </Button>
+                  <IconButton size="small" aria-label={`Убрать шаблон «${preset.label}»`}
+                    onClick={() => {
+                      if (!persistExpensePresets(expensePresets.filter((row) => presetIdentity(row) !== presetIdentity(preset)))) {
+                        setError('Не удалось удалить шаблон из этого браузера.');
+                      }
+                    }}>
+                    <Close fontSize="small" />
+                  </IconButton>
+                </Stack>
+              ))}
+            </Stack>
+          )}
+          <Collapse in={!isJournalMobile || journalFiltersOpen} id="journal-filter-panel">
+            <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
+              <Stack direction="row" spacing={1}>
+                <TextField label="С" type="date" size="small" value={journalFrom}
+                  onChange={(event) => setJournalFrom(event.target.value)} InputLabelProps={{ shrink: true }}
+                  sx={{ minWidth: 0 }} />
+                <TextField label="По" type="date" size="small" value={journalTo}
+                  onChange={(event) => setJournalTo(event.target.value)} InputLabelProps={{ shrink: true }}
+                  sx={{ minWidth: 0 }} />
+              </Stack>
+              <FormControl size="small" sx={{ minWidth: { sm: 165 } }}>
+                <InputLabel id="journal-account-label">Счёт журнала</InputLabel>
+                <Select labelId="journal-account-label" label="Счёт журнала" value={journalAccountFilter}
+                  onChange={(event) => setJournalAccountFilter(event.target.value === 'all' ? 'all' : Number(event.target.value))}>
+                  <MenuItem value="all">Все счета</MenuItem>
+                  {accounts.map((account) => <MenuItem key={account.id} value={account.id}>{account.name}</MenuItem>)}
+                </Select>
+              </FormControl>
+              <FormControl size="small" sx={{ minWidth: { sm: 140 } }}>
+                <InputLabel id="journal-type-label">Тип</InputLabel>
+                <Select labelId="journal-type-label" label="Тип" value={journalDirectionFilter}
+                  onChange={(event) => setJournalDirectionFilter(event.target.value as typeof journalDirectionFilter)}>
+                  <MenuItem value="all">Все</MenuItem>
+                  <MenuItem value="income">Доход</MenuItem>
+                  <MenuItem value="expense">Расход</MenuItem>
+                  <MenuItem value="transfer">Перевод</MenuItem>
+                </Select>
+              </FormControl>
+              <Button variant={unclassifiedOnly ? 'contained' : 'outlined'}
+                onClick={() => setUnclassifiedOnly((value) => !value)} aria-pressed={unclassifiedOnly}>
+                Неразобранные
+              </Button>
+              <Button variant={needsAssignmentOnly ? 'contained' : 'outlined'} color="warning"
+                onClick={() => setNeedsAssignmentOnly((value) => !value)} aria-pressed={needsAssignmentOnly}>
+                Требует зачисления{unassignedCount > 0 ? ` (${unassignedCount})` : ''}
+              </Button>
+              {canManageFinance && (
+                <Tooltip title="Переносит уже загруженные записи банка, не запрашивает новые">
+                  <Button startIcon={<Refresh />} variant="outlined" disabled={journalLoading}
                     onClick={async () => {
                       setJournalLoading(true);
                       try {
                         const result = await financeApi.backfillBankTransactionsToLedger();
-                        setMessage(`Синхронизировано: создано ${result.created}, обновлено ${result.updated} из ${result.total}`);
+                        setMessage(`Перенесено: создано ${result.created}, обновлено ${result.updated} из ${result.total}`);
                         await loadJournal();
                       } catch (err: any) {
-                        setError(err?.response?.data?.detail || err?.message || 'Ошибка синхронизации');
+                        setError(err?.response?.data?.detail || err?.message || 'Не удалось перенести банковские записи');
                       } finally {
                         setJournalLoading(false);
                       }
-                    }}
-                  >
-                    <Refresh fontSize="small" />
-                  </IconButton>
+                    }}>
+                    Перенести записи банка
+                  </Button>
                 </Tooltip>
-                <Tooltip title="Добавить операцию">
-                  <IconButton
-                    size="small"
-                    color="primary"
-                    onClick={() => {
-                      setManualAccountId(accounts[0]?.id || '');
-                      setManualToAccountId('');
-                      setManualTargetId(selectedTargetId || '');
-                      setManualArticleId('');
-                      setManualAmount('');
-                      setManualDirection('income');
-                      setManualDate(today());
-                      setManualDescription('');
-                      setManualDialogOpen(true);
-                    }}
-                  >
-                    <Add fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-              </Stack>
+              )}
             </Stack>
+          </Collapse>
+          {!journalLoading && journalRows.length >= 5000 && (
+            <Alert severity="info">В журнале показано не более 5 000 записей. Сократи период, чтобы увидеть полный итог.</Alert>
           )}
-          <Stack direction="row" spacing={1} sx={{ display: { xs: 'grid', sm: 'flex' }, gridTemplateColumns: '1fr 1fr' }}>
-          <TextField
-            label="С"
-            type="date"
-            size="small"
-            value={journalFrom}
-            onChange={(event) => setJournalFrom(event.target.value)}
-            InputLabelProps={{ shrink: true }}
-            sx={{ minWidth: 0 }}
-          />
-          <TextField
-            label="По"
-            type="date"
-            size="small"
-            value={journalTo}
-            onChange={(event) => setJournalTo(event.target.value)}
-            InputLabelProps={{ shrink: true }}
-            sx={{ minWidth: 0 }}
-          />
-          </Stack>
-          <FormControl size="small" sx={{ minWidth: { xs: 0, lg: 220 }, width: { xs: '100%', lg: 'auto' } }}>
-            <InputLabel>Финансовая модель</InputLabel>
-            <Select
-              label="Финансовая модель"
-              value={journalModelFilter === '' ? '' : String(journalModelFilter)}
-              onChange={(event) =>
-                handleJournalModelFilter(event.target.value === '' ? '' : Number(event.target.value))
-              }
-            >
-              <MenuItem value=""><em>Все модели</em></MenuItem>
-              {models.map((model) => (
-                <MenuItem key={model.id} value={model.id}>
-                  {model.name}
-                  {model.target_name ? ` / ${model.target_name}` : ''}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          <FormControl size="small" sx={{ minWidth: { xs: 0, lg: 190 }, width: { xs: '100%', lg: 'auto' } }}>
-            <InputLabel>Проект</InputLabel>
-            <Select
-              label="Проект"
-              value={journalTargetFilter === 'all' ? 'all' : String(journalTargetFilter)}
-              onChange={(event) =>
-                setJournalTargetFilter(event.target.value === 'all' ? 'all' : Number(event.target.value))
-              }
-            >
-              <MenuItem value="all">Все проекты</MenuItem>
-              {targets.map((target) => (
-                <MenuItem key={target.id} value={target.id}>
-                  {target.name}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          <FormControl size="small" sx={{ minWidth: { xs: 0, lg: 170 }, width: { xs: '100%', lg: 'auto' } }}>
-            <InputLabel>Счёт</InputLabel>
-            <Select
-              label="Счёт"
-              value={journalAccountFilter === 'all' ? 'all' : String(journalAccountFilter)}
-              onChange={(event) =>
-                setJournalAccountFilter(event.target.value === 'all' ? 'all' : Number(event.target.value))
-              }
-            >
-              <MenuItem value="all">Все счета</MenuItem>
-              {accounts.map((account) => (
-                <MenuItem key={account.id} value={account.id}>
-                  {account.name}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          <FormControl size="small" sx={{ minWidth: { xs: 0, lg: 160 }, width: { xs: '100%', lg: 'auto' } }}>
-            <InputLabel>Тип</InputLabel>
-            <Select
-              label="Тип"
-              value={journalDirectionFilter}
-              onChange={(event) => setJournalDirectionFilter(event.target.value as typeof journalDirectionFilter)}
-            >
-              <MenuItem value="all">Все</MenuItem>
-              <MenuItem value="income">Доход</MenuItem>
-              <MenuItem value="expense">Расход</MenuItem>
-              <MenuItem value="transfer">Перевод</MenuItem>
-            </Select>
-          </FormControl>
-          <Button
-            variant={unclassifiedOnly ? 'contained' : 'outlined'}
-            onClick={() => setUnclassifiedOnly((value) => !value)}
-            fullWidth={isJournalMobile}
-            size={isPwaJournal ? 'small' : 'medium'}
-            sx={{ flexShrink: 0 }}
-          >
-            Неразобранные
-          </Button>
-          <Button
-            variant={needsAssignmentOnly ? 'contained' : 'outlined'}
-            color="warning"
-            onClick={() => setNeedsAssignmentOnly((value) => !value)}
-            fullWidth={isJournalMobile}
-            size={isPwaJournal ? 'small' : 'medium'}
-            sx={{ flexShrink: 0 }}
-          >
-            Требует зачисления{unassignedCount > 0 ? ` (${unassignedCount})` : ''}
-          </Button>
-          {!isPwaJournal && (
-          <Tooltip title="Перенести все банковские операции в журнал (бэкфилл)">
-            <Button
-              startIcon={<Refresh />}
-              variant="outlined"
-              fullWidth={isJournalMobile}
-              sx={{ flexShrink: 0 }}
-              onClick={async () => {
-                setJournalLoading(true);
-                try {
-                  const result = await financeApi.backfillBankTransactionsToLedger();
-                  setMessage(`Синхронизировано: создано ${result.created}, обновлено ${result.updated} из ${result.total}`);
-                  await loadJournal();
-                } catch (err: any) {
-                  setError(err?.response?.data?.detail || err?.message || 'Ошибка синхронизации');
-                } finally {
-                  setJournalLoading(false);
-                }
-              }}
-            >
-              Синхронизировать
-            </Button>
-          </Tooltip>
+          {!journalLoading && journalRows.length >= JOURNAL_LIMIT && (
+            <Alert severity="warning">Итог включает только загруженные операции. Сузьте период для полной сверки.</Alert>
           )}
-          {!isPwaJournal && (
-          <Button
-            startIcon={<Add />}
-            variant="contained"
-            fullWidth={isJournalMobile}
-            sx={{ flexShrink: 0 }}
-            onClick={() => {
-              setManualAccountId(accounts[0]?.id || '');
-              setManualToAccountId('');
-              setManualTargetId(selectedTargetId || '');
-              setManualArticleId('');
-              setManualAmount('');
-              setManualDirection('income');
-              setManualDate(today());
-              setManualDescription('');
-              setManualDialogOpen(true);
-            }}
-          >
-            Операция
-          </Button>
+          {!journalLoading && (
+            <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap aria-label="Итого за период">
+              <Typography variant="caption" color="text.secondary">
+                {displayedJournalRows.length} оп. · {journalFrom || '…'} — {journalTo || '…'}
+              </Typography>
+              <Typography variant="caption" color="success.main">Доходы: {rub(journalTotals.income)}</Typography>
+              <Typography variant="caption" color="error.main">Расходы: {rub(journalTotals.expense)}</Typography>
+              <Typography variant="caption" fontWeight={700}>Нетто: {rub(journalTotals.net)}</Typography>
+              {(needsAssignmentOnly || unclassifiedOnly || journalAccountFilter !== 'all' || journalDirectionFilter !== 'all') &&
+                isJournalMobile && !journalFiltersOpen && (
+                <Typography variant="caption" color="text.secondary">Показана только часть операций по фильтрам</Typography>
+              )}
+            </Stack>
           )}
         </Stack>
       </Paper>
@@ -2009,7 +2047,7 @@ const FinanceOverviewPageContent: React.FC = () => {
       {!isJournalMobile && (
       <Paper variant="outlined" sx={{ borderRadius: 1, overflow: 'hidden' }}>
         <TableContainer sx={{ overflowX: 'auto' }}>
-        <Table size="small" sx={{ minWidth: isJournalCompact ? 900 : 1300 }}>
+        <Table size="small" sx={{ minWidth: isJournalCompact ? 720 : 1120 }}>
           <TableHead>
             <TableRow>
               <TableCell padding="checkbox">
@@ -2029,12 +2067,6 @@ const FinanceOverviewPageContent: React.FC = () => {
                   Дата
                 </TableSortLabel>
               </TableCell>
-              <TableCell>Счет</TableCell>
-              <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>Проект</TableCell>
-              <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>Фин. модель</TableCell>
-              <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>Статья</TableCell>
-              <TableCell>Тип</TableCell>
-              <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>Статус</TableCell>
               <TableCell align="right" sortDirection={journalSort.field === 'amount' ? journalSort.dir : false}>
                 <TableSortLabel
                   active={journalSort.field === 'amount'}
@@ -2044,6 +2076,11 @@ const FinanceOverviewPageContent: React.FC = () => {
                   Сумма
                 </TableSortLabel>
               </TableCell>
+              <TableCell>Счёт</TableCell>
+              <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>Проект</TableCell>
+              <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>Статья</TableCell>
+              <TableCell>Тип</TableCell>
+              <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>Статус</TableCell>
               <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>Контрагент</TableCell>
               <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>Описание</TableCell>
               <TableCell />
@@ -2060,6 +2097,9 @@ const FinanceOverviewPageContent: React.FC = () => {
                 </TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
                   {row.occurred_at ? new Date(row.occurred_at).toLocaleString('ru-RU', isJournalCompact ? { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' } : undefined) : '—'}
+                </TableCell>
+                <TableCell align="right" sx={{ color: row.direction === 'expense' ? 'error.main' : row.direction === 'transfer' ? 'text.secondary' : 'success.main' }}>
+                  {money(row.amount)}
                 </TableCell>
                 <TableCell>
                   <Box>
@@ -2124,13 +2164,6 @@ const FinanceOverviewPageContent: React.FC = () => {
                   </FormControl>
                 </TableCell>
                 <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>
-                  <Typography variant="body2" color="text.secondary">
-                    {journalModelFilter !== ''
-                      ? (models.find((m) => m.id === Number(journalModelFilter))?.name || '—')
-                      : (models.filter((m) => m.target_id === row.target_id).map((m) => m.name).join(', ') || '—')}
-                  </Typography>
-                </TableCell>
-                <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>
                   {row.direction === 'transfer' ? (
                     row.article_name || '—'
                   ) : (
@@ -2175,9 +2208,6 @@ const FinanceOverviewPageContent: React.FC = () => {
                     )}
                   </Stack>
                 </TableCell>
-                <TableCell align="right" sx={{ color: row.direction === 'expense' ? 'error.main' : row.direction === 'transfer' ? 'text.secondary' : 'success.main' }}>
-                  {money(row.amount)}
-                </TableCell>
                 <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>{renderCounterparty(row)}</TableCell>
                 <TableCell sx={{ display: isJournalCompact ? 'none' : 'table-cell' }}>{row.description || row.bank_source || '—'}</TableCell>
                 <TableCell align="right">
@@ -2202,29 +2232,6 @@ const FinanceOverviewPageContent: React.FC = () => {
               </TableRow>
               );
             })}
-            {displayedJournalRows.length > 0 && (
-              <TableRow sx={{ bgcolor: 'action.hover', '& td': { fontWeight: 700, borderTop: '2px solid', borderColor: 'divider' } }}>
-                <TableCell />
-                <TableCell colSpan={4} sx={{ color: 'text.secondary', fontSize: '0.75rem' }}>
-                  Итого за период ({displayedJournalRows.length} оп.)
-                </TableCell>
-                <TableCell />
-                <TableCell />
-                <TableCell align="right">
-                  <Box component="span" sx={{ color: 'success.main', display: 'block' }}>+{money(journalTotals.income)}</Box>
-                  <Box component="span" sx={{ color: 'error.main', display: 'block' }}>−{money(journalTotals.expense)}</Box>
-                  {journalTotals.transfer > 0 && (
-                    <Box component="span" sx={{ color: 'text.secondary', display: 'block', fontSize: '0.75rem' }}>
-                      ↕ {money(journalTotals.transfer)} переводы
-                    </Box>
-                  )}
-                  <Box component="span" sx={{ color: journalTotals.net >= 0 ? 'success.main' : 'error.main', display: 'block', borderTop: '1px solid', borderColor: 'divider', mt: 0.5, pt: 0.5 }}>
-                    {journalTotals.net >= 0 ? '+' : '−'}{money(Math.abs(journalTotals.net))} нетто
-                  </Box>
-                </TableCell>
-                <TableCell colSpan={3} />
-              </TableRow>
-            )}
             {displayedJournalRows.length === 0 && !journalLoading && (
               <TableRow>
                 <TableCell colSpan={11} align="center">
@@ -2413,7 +2420,7 @@ const FinanceOverviewPageContent: React.FC = () => {
             Единый журнал, модели, статьи, бюджет и показатели по проектам.
           </Typography>
         </Box>
-        {renderModelSelector()}
+        {tab !== 'journal' && renderModelSelector()}
       </Stack>
       )}
 
@@ -2429,7 +2436,7 @@ const FinanceOverviewPageContent: React.FC = () => {
         </Alert>
       )}
 
-      {!isPwaJournal && !selectedModel && (
+      {!isPwaJournal && tab !== 'journal' && !selectedModel && (
         <Alert
           severity="info"
           action={
@@ -2897,148 +2904,107 @@ const FinanceOverviewPageContent: React.FC = () => {
         </DialogActions>
       </Dialog>
 
-      <Dialog open={manualDialogOpen} onClose={() => setManualDialogOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Ручная операция</DialogTitle>
-        <DialogContent>
-          <Stack spacing={2} sx={{ pt: 1 }}>
-            <FormControl size="small" fullWidth>
-              <InputLabel>Счет</InputLabel>
-              <Select
-                label="Счет"
-                value={manualAccountId === '' ? '' : String(manualAccountId)}
-                onChange={(e) => setManualAccountId(e.target.value === '' ? '' : Number(e.target.value))}
-              >
-                {accounts.map((account) => (
-                  <MenuItem key={account.id} value={account.id}>
-                    {account.name}
-                    {account.code ? ` (${account.code})` : ''}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <TextField
-              label="Дата"
-              type="date"
-              size="small"
-              value={manualDate}
-              onChange={(e) => setManualDate(e.target.value)}
-              InputLabelProps={{ shrink: true }}
-            />
-            <FormControl size="small" fullWidth>
-              <InputLabel>Тип</InputLabel>
-              <Select
-                label="Тип"
-                value={manualDirection}
-                onChange={(e) => {
-                  setManualDirection(e.target.value as 'income' | 'expense' | 'transfer');
-                  setManualArticleId('');
-                  setManualToAccountId('');
-                }}
-              >
-                <MenuItem value="income">Доход</MenuItem>
-                <MenuItem value="expense">Расход</MenuItem>
-                <MenuItem value="transfer">Перевод</MenuItem>
-              </Select>
-            </FormControl>
-            {manualDirection === 'transfer' && (
-              <FormControl size="small" fullWidth>
-                <InputLabel>Счёт-назначения</InputLabel>
-                <Select
-                  label="Счёт-назначения"
-                  value={manualToAccountId === '' ? '' : String(manualToAccountId)}
-                  onChange={(e) => setManualToAccountId(e.target.value === '' ? '' : Number(e.target.value))}
-                >
-                  {accounts
-                    .filter((acc) => acc.id !== manualAccountId)
-                    .map((account) => (
-                      <MenuItem key={account.id} value={account.id}>
-                        {account.name}
-                        {account.code ? ` (${account.code})` : ''}
-                      </MenuItem>
-                    ))}
+      <Dialog open={manualDialogOpen} onClose={() => { if (!manualSaving) setManualDialogOpen(false); }}
+        aria-labelledby="journal-manual-title" maxWidth="xs" fullWidth>
+        <DialogTitle id="journal-manual-title">
+          {manualDirection === 'expense' ? 'Новый расход' : manualDirection === 'income' ? 'Новый доход' : 'Новый перевод'}
+        </DialogTitle>
+        <Box component="form" onSubmit={(event) => { event.preventDefault(); void createManualOperation(); }}>
+          <DialogContent>
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              {manualPresetProblem && <Alert severity="error">{manualPresetProblem}</Alert>}
+              <TextField autoFocus disabled={manualSaving} label="Сумма" type="number" size="small" value={manualAmount}
+                onChange={(e) => setManualAmount(e.target.value)}
+                inputProps={{ min: 0.01, step: 0.01, inputMode: 'decimal' }} />
+              <FormControl size="small" fullWidth disabled={manualSaving}>
+                <InputLabel id="journal-manual-target-label">Проект</InputLabel>
+                <Select labelId="journal-manual-target-label" label="Проект" value={manualTargetId}
+                  onChange={(e) => {
+                    setManualTargetId(e.target.value === '' ? '' : Number(e.target.value));
+                    setManualArticleId('');
+                    setManualPresetName(null);
+                  }}>
+                  <MenuItem value="">Без проекта</MenuItem>
+                  {targets.map((target) => <MenuItem key={target.id} value={target.id}>{target.name}</MenuItem>)}
                 </Select>
               </FormControl>
-            )}
-            <TextField
-              label="Сумма"
-              type="number"
-              size="small"
-              value={manualAmount}
-              onChange={(e) => setManualAmount(e.target.value)}
-              inputProps={{ min: 0, step: 0.01 }}
-            />
-            <FormControl size="small" fullWidth>
-              <InputLabel>Финансовая модель</InputLabel>
-              <Select
-                label="Финансовая модель"
-                value={selectedModelId === '' ? '' : String(selectedModelId)}
-                onChange={(e) => handleManualModelSelect(e.target.value === '' ? '' : Number(e.target.value))}
-              >
-                <MenuItem value=""><em>Не выбрана</em></MenuItem>
-                {models.map((model) => (
-                  <MenuItem key={model.id} value={model.id}>
-                    {model.name}
-                    {model.target_name ? ` / ${model.target_name}` : ''}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <FormControl size="small" fullWidth>
-              <InputLabel>Проект</InputLabel>
-              <Select
-                label="Проект"
-                value={manualTargetId === '' ? '' : String(manualTargetId)}
-                onChange={(e) => setManualTargetId(e.target.value === '' ? '' : Number(e.target.value))}
-              >
-                <MenuItem value="">Не выбран</MenuItem>
-                {targets.map((target) => (
-                  <MenuItem key={target.id} value={target.id}>
-                    {target.name}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            {manualDirection !== 'transfer' && (
-              <FormControl size="small" fullWidth>
-                <InputLabel>Статья</InputLabel>
-                <Select
-                  label="Статья"
-                  value={manualArticleId === '' ? '' : String(manualArticleId)}
-                  onChange={(e) => setManualArticleId(e.target.value === '' ? '' : Number(e.target.value))}
-                >
-                  <MenuItem value="">Не выбрана</MenuItem>
-                  {articlesForTarget(manualTargetId === '' ? null : Number(manualTargetId), manualDirection)
-                    .map((article) => (
-                      <MenuItem key={article.id} value={article.id}>
-                        {article.name}
-                      </MenuItem>
-                    ))}
+              <FormControl size="small" fullWidth disabled={manualSaving}>
+                <InputLabel id="journal-manual-account-label">Счёт</InputLabel>
+                <Select labelId="journal-manual-account-label" label="Счёт" value={manualAccountId}
+                  onChange={(e) => {
+                    const value = e.target.value === '' ? '' : Number(e.target.value);
+                    setManualAccountId(value);
+                    if (value === manualToAccountId) setManualToAccountId('');
+                    setManualPresetName(null);
+                  }}>
+                  {accounts.map((account) => <MenuItem key={account.id} value={account.id}>{account.name}</MenuItem>)}
                 </Select>
               </FormControl>
-            )}
-            <TextField
-              label="Комментарий"
-              size="small"
-              multiline
-              minRows={2}
-              value={manualDescription}
-              onChange={(e) => setManualDescription(e.target.value)}
-            />
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setManualDialogOpen(false)}>Отмена</Button>
-          <Button
-            variant="contained"
-            onClick={createManualOperation}
-            disabled={
-              !manualAccountId || !manualAmount || Number(manualAmount) <= 0 ||
-              (manualDirection === 'transfer' && !manualToAccountId)
-            }
-          >
-            Добавить
-          </Button>
-        </DialogActions>
+              {manualDirection === 'transfer' ? (
+                <FormControl size="small" fullWidth disabled={manualSaving}>
+                  <InputLabel id="journal-manual-to-account-label">Счёт назначения</InputLabel>
+                  <Select labelId="journal-manual-to-account-label" label="Счёт назначения" value={manualToAccountId}
+                    onChange={(e) => setManualToAccountId(e.target.value === '' ? '' : Number(e.target.value))}>
+                    {accounts.filter((account) => account.id !== manualAccountId)
+                      .map((account) => <MenuItem key={account.id} value={account.id}>{account.name}</MenuItem>)}
+                  </Select>
+                </FormControl>
+              ) : (
+                <FormControl size="small" fullWidth disabled={manualSaving}>
+                  <InputLabel id="journal-manual-article-label">Статья</InputLabel>
+                  <Select labelId="journal-manual-article-label" label="Статья" value={manualArticleId}
+                    onChange={(e) => {
+                      setManualArticleId(e.target.value === '' ? '' : Number(e.target.value));
+                      setManualPresetName(null);
+                    }}>
+                    <MenuItem value="">Без статьи</MenuItem>
+                    {manualArticlesFor(manualTargetId, manualDirection).map((article) => (
+                      <MenuItem key={article.id} value={article.id}>{article.name}</MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
+              <Stack direction="row" justifyContent="space-between" alignItems="center">
+                <Typography variant="caption" color="text.secondary">Дата: {manualDate}</Typography>
+                <Button size="small" disabled={manualSaving} aria-expanded={manualAdvancedOpen} aria-controls="journal-manual-extra"
+                  onClick={() => setManualAdvancedOpen((open) => !open)}>
+                  {manualAdvancedOpen ? 'Скрыть детали' : 'Дата и комментарий'}
+                </Button>
+              </Stack>
+              <Collapse in={manualAdvancedOpen} id="journal-manual-extra" unmountOnExit>
+                <Stack spacing={2} sx={{ pt: 1 }}>
+                  <TextField disabled={manualSaving} label="Дата" type="date" size="small" value={manualDate}
+                    onChange={(e) => setManualDate(e.target.value)} InputLabelProps={{ shrink: true }} />
+                  <TextField disabled={manualSaving} label="Комментарий" size="small" multiline minRows={2} value={manualDescription}
+                    onChange={(e) => setManualDescription(e.target.value)} />
+                </Stack>
+              </Collapse>
+              {manualPreset && (
+                <Typography component="label" variant="body2" sx={{ display: 'flex', alignItems: 'center' }}>
+                  <Checkbox size="small" disabled={manualSaving} checked={manualPresetName !== null} onChange={(e) => {
+                    const article = allArticles.find((item) => item.id === manualArticleId);
+                    setManualPresetName(e.target.checked ? (article?.name || '').slice(0, 48) : null);
+                  }} />
+                  Сохранить как быстрый шаблон
+                </Typography>
+              )}
+              {manualPresetName !== null && (
+                <TextField disabled={manualSaving} label="Название шаблона" size="small" value={manualPresetName}
+                  onChange={(e) => setManualPresetName(e.target.value)} inputProps={{ maxLength: 48 }}
+                  error={manualPresetLimitReached}
+                  helperText={manualPresetLimitReached
+                    ? 'В проекте уже пять шаблонов. Убери один или сохрани расход без шаблона.'
+                    : 'На этом устройстве. Сумма, дата и комментарий в шаблоне не сохраняются.'} />
+              )}
+            </Stack>
+          </DialogContent>
+          <DialogActions>
+            <Button disabled={manualSaving} onClick={() => setManualDialogOpen(false)}>Отмена</Button>
+            <Button variant="contained" type="submit" disabled={!manualValid || manualSaving}>
+              {manualSaving ? 'Сохраняю…' : 'Сохранить'}
+            </Button>
+          </DialogActions>
+        </Box>
       </Dialog>
     </Box>
   );

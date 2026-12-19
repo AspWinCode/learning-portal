@@ -1038,6 +1038,7 @@ export interface BudgetEntry {
   period: string;
   amount_plan: number;
   amount_fact?: number;
+  has_plan?: boolean;
 }
 
 export interface MetricDefinition {

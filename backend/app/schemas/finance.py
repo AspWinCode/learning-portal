@@ -272,6 +272,7 @@ class BudgetEntryResponse(BaseModel):
     period: str
     amount_plan: float
     amount_fact: float = 0.0  # фактические транзакции за период
+    has_plan: bool = True  # False for a virtual row with actuals but no saved plan
 
 
 class MetricDefinitionCreate(BaseModel):

@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from io import StringIO, BytesIO
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -891,38 +891,63 @@ async def list_budget_entries(
     except (ValueError, IndexError):
         period_start = period_end = None
 
-    fact_by_article: dict = {}
+    fact_by_article = {}
     if period_start and period_end:
-        from sqlalchemy import func as sqlfunc
         fact_rows = (
             db.query(
-                FinanceTransaction.article_id,
-                sqlfunc.sum(FinanceTransaction.amount).label("total"),
+                FinanceArticle.id.label("article_id"),
+                FinanceArticle.name.label("article_name"),
+                FinanceArticle.is_active.label("article_active"),
+                func.sum(FinanceTransaction.amount).label("total"),
             )
+            .join(FinanceArticle, FinanceArticle.id == FinanceTransaction.article_id)
             .filter(
                 FinanceTransaction.target_id == target_id,
-                FinanceTransaction.article_id.isnot(None),
-                FinanceTransaction.direction != FinanceTransactionDirection.TRANSFER,
+                FinanceArticle.target_id == target_id,
+                FinanceTransaction.direction.in_(
+                    (FinanceTransactionDirection.INCOME, FinanceTransactionDirection.EXPENSE)
+                ),
+                # Internal transfers use two income/expense legs in the journal.
+                FinanceTransaction.transfer_group_id.is_(None),
                 FinanceTransaction.occurred_at >= datetime.combine(period_start, datetime.min.time(), tzinfo=timezone.utc),
                 FinanceTransaction.occurred_at < datetime.combine(period_end, datetime.min.time(), tzinfo=timezone.utc),
             )
-            .group_by(FinanceTransaction.article_id)
+            .group_by(FinanceArticle.id, FinanceArticle.name, FinanceArticle.is_active)
+            .order_by(FinanceArticle.id.asc())
             .all()
         )
-        fact_by_article = {r.article_id: float(r.total or 0) for r in fact_rows}
+        fact_by_article = {row.article_id: row for row in fact_rows}
 
-    return [
-        BudgetEntryResponse(
+    response = []
+    for row in rows:
+        fact = fact_by_article.pop(row.article_id, None)
+        response.append(BudgetEntryResponse(
             id=row.id,
             target_id=row.target_id,
             article_id=row.article_id,
             article_name=getattr(row.article, "name", None),
             period=row.period,
             amount_plan=float(row.amount_plan or 0),
-            amount_fact=fact_by_article.get(row.article_id, 0.0),
+            amount_fact=float(fact.total or 0) if fact else 0.0,
+        ))
+
+    # Report actuals even before a plan is created. Negative IDs are virtual (the
+    # UI already uses -article_id for unsaved rows); GET never inserts a plan.
+    response.extend(
+        BudgetEntryResponse(
+            id=-fact.article_id,
+            target_id=target_id,
+            article_id=fact.article_id,
+            article_name=fact.article_name,
+            period=period,
+            amount_plan=0.0,
+            amount_fact=float(fact.total or 0),
+            has_plan=False,
         )
-        for row in rows
-    ]
+        for fact in fact_by_article.values()
+        if fact.article_active
+    )
+    return response
 
 
 @router.put("/budget", response_model=List[BudgetEntryResponse])

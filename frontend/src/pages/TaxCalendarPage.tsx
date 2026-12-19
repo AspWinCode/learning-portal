@@ -683,6 +683,16 @@ export default function TaxCalendarPage() {
                     .map((p) => (
                       <Paper key={p.id} variant="outlined" sx={panel}>
                         <Typography variant="h6">{label(p)}</Typography>
+                        {p.plan && (
+                          <Alert severity="warning">
+                            План · {regimes[p.plan]} · {p.plan_date || 'дату уточнить'} ·{' '}
+                            {p.plan_sent ? 'уведомление подано' : 'проверить подачу'}. До подтверждения
+                            действует прежний режим.
+                          </Alert>
+                        )}
+                        {p.planned_patent && !p.patents.length && (
+                          <Alert severity="info">Патент пока не зарегистрирован в LMS</Alert>
+                        )}
                         <Typography>
                           ИНН {p.inn} · {regimes[p.regime]} · контроль с {dateLabel(p.start)}
                         </Typography>

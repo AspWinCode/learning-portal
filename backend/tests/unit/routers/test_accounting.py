@@ -480,3 +480,150 @@ def test_queue_respects_review_and_claims_once(monkeypatch):
         assert deliveries == [2]
         assert db.query(Queue).filter_by(status="sent").one().attempt_count == 1
     engine.dispose()
+
+
+def test_payroll_benefits_and_nko_limits(portal):
+    from uuid import uuid4
+    from decimal import Decimal as D
+
+    c, _, _ = portal
+    c.post("profiles", json=dict(ORG, entity="ano")).raise_for_status()
+    url = "profiles/1/calculate"
+    d = dict(
+        key=str(uuid4()),
+        version=0,
+        kind="pay",
+        name="Тест",
+        code="1",
+        expense="26",
+        month=2,
+        days=20,
+        worked=0,
+        salary=0,
+        injury=0.2,
+        tariff="nko",
+        leave_days=10,
+        leave_pay=351600,
+        full=12,
+        sick_start="2026-02-27",
+        sick_days=5,
+        seniority=100,
+        earn1=365000,
+        earn2=365000,
+        factor=1,
+    )
+    assert c.post(url, json=d).status_code == 422
+    d["eligible"] = True
+    r = c.post(url, json=d).json()["results"]
+    assert D(r["Отпускные"]) == 10000
+    assert D(r["Больничный за счёт работодателя"]) == 3000
+    assert D(r["Оценка выплаты СФР до НДФЛ"]) == 2000
+    assert D(r["Единые взносы"]) == 760 and D(r["Травматизм"]) == 20
+    assert D(r["НДФЛ"]) == 1690
+    assert c.post(url, json=dict(d, partial="11/30")).status_code == 422
+    r = c.post(url, json=dict(d, earn1=0, earn2=0, full=11, partial="15/30", seniority=4)).json()["results"]
+    assert D(r["Больничный за счёт работодателя"]) == D("967.61") * 2 + D("873.97")
+
+
+def test_ausn_and_calendar(portal):
+    from uuid import uuid4
+
+    c, _, _ = portal
+    profile = dict(ORG, regime="ausn", start="2026-02-01")
+    tasks = schedule(ProfileInput(**profile))
+    assert "usn-report" not in tasks and "ausn-pay-1" not in tasks
+    assert tasks["ausn-pay-12"]["due"] == date(2027, 1, 25)
+    c.post("profiles", json=profile).raise_for_status()
+    post_doc(c, book_doc(1, day="2026-02-03", amount="100000")).raise_for_status()
+    r = c.post("profiles/1/regimes", json=dict(quarter=1, version=1)).json()
+    assert r["periods"][0] == [2, 100000, 100000, 8000]
+    d = dict(
+        key=str(uuid4()),
+        version=1,
+        kind="pay",
+        name="Тест",
+        code="1",
+        expense="26",
+        month=2,
+        days=20,
+        worked=20,
+        salary=50000,
+        injury=0,
+    )
+    assert float(c.post("profiles/1/calculate", json=d).json()["results"]["Единые взносы"]) == 0
+
+
+def test_patent_allocation_and_lock(portal):
+    c, _, _ = portal
+    pat = dict(number="1", cost=30000, start="2026-01-01", end="2026-12-31")
+    c.post("profiles", json=dict(IP, employees="no", contracts="no", patents=[pat])).raise_for_status()
+    post_doc(c, book_doc(1, amount="1000000")).raise_for_status()
+    v = book_doc(2, amount="1000000", tax="patent")
+    v["lines"][0]["patent"] = "1"
+    post_doc(c, v).raise_for_status()
+    args = dict(version=2, quarter=1, contributions=60000, used_psn=10000, potential=500000)
+    r = c.post("profiles/1/regimes", json=args).json()["results"]
+    assert r["Налог после возможного уменьшения"] == 30000
+    assert r["Дополнительный взнос 1%"] == 12000
+    assert c.post("profiles/1/regimes", json=dict(args, used_usn=55000)).status_code == 422
+
+
+def test_osno_vat(portal):
+    c, _, _ = portal
+    c.post("profiles", json=dict(IP, regime="osno", vat="yes")).raise_for_status()
+    post_doc(c, book_doc(1, amount="100000")).raise_for_status()
+    post_doc(c, book_doc(2, "90.03", "68.02", "22000", "none")).raise_for_status()
+    post_doc(c, book_doc(3, "68.02", "19", "5000", "none")).raise_for_status()
+    r = c.post("profiles/1/regimes", json=dict(version=3, quarter=1, amount=122000, pro20=True)).json()
+    assert r["invoice"] == [100000, 22000, 122000]
+    assert r["periods"][0] == [1, 100000, 20000, 80000, 10400, 10400]
+    assert r["vat"] == [1, 2200000, 500000, 17000, 5666, 5666, 5668, 0]
+
+
+def test_ano_section_three(portal):
+    import base64
+    from app.services.usn_xml import schema
+    from lxml import etree
+
+    c, _, _ = portal
+    c.post("profiles", json=dict(ORG, entity="ano", inn="7707083893", funds="yes")).raise_for_status()
+    post_doc(c, book_doc(1, "51", "86", "10000", "none", project="А")).raise_for_status()
+    post_doc(c, book_doc(2, "86", "20", "4000", "none", project="А")).raise_for_status()
+    payload = dict(
+        version=2,
+        payroll=True,
+        rate=6,
+        checked=True,
+        office="7707",
+        oktmo="45382000",
+        surname="Иванов",
+        name="Иван",
+        kpp="770701001",
+        organization="АНО Тест",
+    )
+    assert c.post("profiles/1/usn", json=payload).status_code == 422
+    payload["programs"] = [dict(code="010", project="А", received="2026-01-02", deadline="2027-01-01")]
+    resp = c.post("profiles/1/usn", json=payload)
+    assert resp.status_code == 200, resp.text
+    root = etree.fromstring(base64.b64decode(resp.json()["content"]))
+    schema().assertValid(root)
+    assert root.find(".//ОтчетИсп").get("СумИспНеСрокИт") == "6000"
+    assert root.find(".//Доход").get("СумЗаНалПер") == "0"
+
+
+def test_owner_forecasts(portal):
+    c, _, _ = portal
+    c.post(
+        "profiles", json=dict(IP, regime="osno", plan="usn", planned_patent=True, employees="no", contracts="no")
+    ).raise_for_status()
+    c.post("profiles", json=dict(ORG, plan="ausn", employees="no", contracts="no")).raise_for_status()
+    payload = dict(version=0, quarter=1, forecast=1000000)
+    args = dict(payload, psn=800000, price=24000, potential=400000)
+    compare = c.post("profiles/1/regimes", json=args).json()["comparison"]
+    assert compare["УСН без патента со взносами"] == 68154
+    assert compare["УСН и ПСН со взносами"] == 64154
+    assert c.post("profiles/1/regimes", json=dict(args, forecast=16000000)).status_code == 422
+    compare = c.post("profiles/2/regimes", json=payload).json()["comparison"]
+    assert compare["АУСН с травматизмом"] == 83160
+    assert compare["УСН с взносами"] == 134166
+    assert c.get("profiles/2/book").json()["version"] == 0

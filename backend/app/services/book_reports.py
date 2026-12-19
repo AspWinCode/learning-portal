@@ -242,6 +242,35 @@ def workbook(p, rows, issues, first, last, task=None):
         ],
         [4],
     )
+    from app.services.regimes import vat_quarters
+
+    if p.year >= 2026 and (settings["vat"] == "yes" or settings["regime"] == "osno"):
+        table(
+            "НДС за год",
+            [
+                "Квартал",
+                "Начислено",
+                "Вычеты",
+                "Итог, руб.",
+                "1-я доля, руб.",
+                "2-я доля, руб.",
+                "3-я доля, руб.",
+                "Проверить строк",
+            ],
+            vat_quarters(rows),
+            [2, 3],
+        )
+    if settings["entity"] == "ano":
+        table(
+            "Источники АНО",
+            ["Проект", "Дата", "Основание", "Контрагент", "Кредит 86", "Дебет 86", "ID"],
+            [
+                [v[4], v[0], v[1], v[3], v[7] if v[6][:2] == "86" else 0, v[7] if v[5][:2] == "86" else 0, v[-1]]
+                for v in data["journal"]
+                if "86" in (v[5][:2], v[6][:2])
+            ],
+            [5, 6],
+        )
     buf = BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -250,7 +279,7 @@ def workbook(p, rows, issues, first, last, task=None):
 def prepare(db, p, task, author, rows, issues):
     first, last = report_range(task)
     # Include account mapping, changed bank rows, corrections and report scope in the version key.
-    payload = [1, p.revision, task.title, task.due.isoformat(), task.reason, [r.id for r in rows], issues]
+    payload = [2, p.revision, task.title, task.due.isoformat(), task.reason, [r.id for r in rows], issues]
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     existing = db.query(BookPackage).filter_by(task_id=task.id, digest=digest).first()
     if existing:

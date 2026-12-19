@@ -1,5 +1,6 @@
 """КНД 1152017, приказ ФНС ЕД-7-3/1017@, приложение 3. Unsigned primary return."""
 
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
@@ -31,7 +32,63 @@ class Tax(Strict):
     version: int
 
 
+class Funding(Strict):
+    project: str = Field(min_length=1, max_length=180)
+    code: str
+    received: date | None = None
+    deadline: date | None = None
+    misuse: int = Field(default=0, ge=0, lt=10**12)
+
+
+def section_three(usn, p, rows, specs):
+    funds = {r[0]: r[1:] for r in analytics(rows)["funds"] if any(r[1:])}
+    if not funds:
+        require(not specs and p.settings["funds"] != "yes", "Уточните поступления и счёт 86")
+        return
+    require(
+        p.settings["entity"] == "ano" and p.settings["funds"] != "no", "Раздел 3 поддержан для АНО. Проверьте профиль."
+    )
+    require(
+        len(specs) == len(funds) and {f.project for f in specs} == set(funds), "Заполните все источники по счёту 86"
+    )
+    report = xml.SubElement(usn, "ОтчетИсп")
+    totals = {}
+    for f in specs:
+        require(
+            f.code
+            in "010 020 030 040 060 070 110 112 117 120 130 140 141 150 160 170 171 172 173 180 220 260 270 280 281 282 290 321 322 323 324 340 350 360 380 390 400 410 500".split(),
+            "Проверьте код вида поступления по приложению 6",
+        )
+        start, inc, spent, left = funds[f.project]
+        require(
+            min(start, inc, spent, left) >= 0 and start + inc == spent + left, "Сверьте остаток программы " + f.project
+        )
+        total = rub(Decimal(start + inc) / 100)
+        used = rub(Decimal(spent) / 100)
+        require(f.misuse <= used and total >= used, "Сверьте нецелевые суммы")
+        require(bool(f.received) == bool(f.deadline), "Даты поступления и срока заполните парой")
+        row = xml.SubElement(report, "ОтчетИспКод", КодВидПост=f.code)
+        expired = 0
+        if f.deadline:
+            require(f.received <= f.deadline and f.received.year <= p.year, "Проверьте даты программы")
+            row.set("ДатаПост", f.received.strftime("%d.%m.%Y"))
+            row.set("СрокИсп", f.deadline.strftime("%d.%m.%Y"))
+            if f.deadline.year <= p.year:
+                expired = total - used
+        for key, v in {
+            "СумДенСред": total,
+            "СумИспСрок": used - f.misuse,
+            "СумИспНеСрок": total - used - expired,
+            "СумНеИспСрок": expired + f.misuse,
+        }.items():
+            row.set(key, str(v))
+            totals[key] = totals.get(key, 0) + v
+    for key, v in totals.items():
+        report.set(key + "Ит", str(v))
+
+
 class Return(Tax):
+    programs: list[Funding] = Field(default_factory=list, max_length=500)
     office: str = Field(pattern=r"^[0-9]{4}$")
     oktmo: str = Field(pattern=r"^[0-9]{8}([0-9]{3})?$")
     kpp: str = Field(default="", max_length=9)
@@ -45,7 +102,7 @@ class Return(Tax):
 def tax(p, rows, d):
     require(d.version == max((r.id for r in rows), default=0), "Обновите данные учёта", 409)
     s = p.settings
-    require(s["regime"] in ("usn", "net") and p.year in (2025, 2026), "Поддержана УСН 2025–2026")
+    require(s["regime"] in ("usn", "net") and p.year in (2025, 2026, 2027), "Поддержана УСН 2025–2027")
     net = s["regime"] == "net"
     ip = s["entity"] == "ip"
     require(d.rate <= (15 if net else 6), "Проверьте ставку УСН")
@@ -87,8 +144,11 @@ def tax(p, rows, d):
         )
         prev = total
     estimate = None
-    if ip and p.year == 2026 and not s["patents"]:
-        estimate = min(321818, cash(max(0, Decimal(income - expense if net else income) / 100 - 300000) / 100))
+    if ip and p.year in (2026, 2027) and not s["patents"]:
+        estimate = min(
+            321818 if p.year == 2026 else 342923,
+            cash(max(0, Decimal(income - expense if net else income) / 100 - 300000) / 100),
+        )
     return dict(periods=result, additional=estimate, own=own)
 
 
@@ -121,10 +181,13 @@ def declaration(p, rows, d):
         "Сверьте ИНН, ИФНС, ОКТМО и подтвердите условия.",
     )
     require(
-        d.rate == (15 if net else 6) and not s["patents"] and s["funds"] != "yes",
-        "XML только для обычной ставки без патентов и целевых поступлений",
+        d.rate == (15 if net else 6) and (not s["patents"] or ip),
+        "XML только для обычной ставки УСН",
     )
-    require(not any(a[1] or a[2] or a[3] for a in analytics(rows)["funds"]), "Для целевых средств нужен раздел 3")
+    require(
+        p.year <= 2026,
+        "Для 2027 года доступен предварительный расчёт. Перед экспортом нужна проверка действующей формы.",
+    )
     require(ip or (len(d.kpp) == 9 and d.kpp.isdigit() and d.organization), "Укажите КПП и полное название организации")
     require(figures["own"] <= (end["expense"] if net else end["deduction"]), "Взносы ИП превышают учтённую сумму")
     require(
@@ -196,6 +259,7 @@ def declaration(p, rows, d):
             РасПерТекГод=str(d.extra),
             РасПерПредГод=str(d.past),
         )
+    section_three(usn, p, rows, d.programs)
     require(schema().validate(root), "XML не прошёл XSD 5.09. Проверьте данные плательщика и суммы.")
     try:
         data = ('<?xml version="1.0" encoding="windows-1251"?>\n' + xml.tostring(root, encoding="unicode")).encode(

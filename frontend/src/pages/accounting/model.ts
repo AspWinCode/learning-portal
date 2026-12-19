@@ -16,6 +16,17 @@ export type Profile = {
   start: string;
   region: string;
   regime: string;
+  ogrn?: string;
+  kpp?: string;
+  okpo?: string;
+  okved?: string;
+  legal_name?: string;
+  notes?: string;
+  plan?: string;
+  plan_date?: string | null;
+  plan_sent?: boolean;
+  confirmed_regime?: boolean;
+  planned_patent?: boolean;
   employees: string;
   contracts: string;
   vat: string;
@@ -55,6 +66,7 @@ export const entities: Record<string, string> = { ip: 'ИП', ooo: 'ООО', ano
 export const regimes: Record<string, string> = {
   unknown: 'Уточнить',
   usn: 'УСН · доходы',
+  ausn: 'АУСН · доходы 8%',
   net: 'УСН · доходы минус расходы',
   osno: 'ОСНО',
   psn: 'ПСН',
@@ -94,7 +106,7 @@ export function emptyProfile(today: string): Profile {
     entity: 'ip',
     year: Number(today.slice(0, 4)),
     start: today,
-    region: '',
+    region: 'Иркутская область',
     regime: 'unknown',
     employees: 'unknown',
     contracts: 'unknown',
@@ -251,6 +263,19 @@ export const guides: Record<string, Guide> = {
 };
 export function guideFor(task: Task, p: Profile): Guide {
   const key = task.channel;
+  if (p.regime === 'ausn' && key === 'fns')
+    return {
+      ...guides.fns,
+      title: 'АвтоУСН · сверка с ФНС',
+      url: 'https://lkul.nalog.ru/',
+      action: 'Кабинет ООО',
+      source: 'https://ausn.nalog.gov.ru/',
+      steps: [
+        'Сверьте разметку операций уполномоченного банка, ККТ и ручные записи.',
+        'Сопоставьте налог с уведомлением ФНС и проверьте ЕНС.',
+        'Зафиксируйте результат в LMS.',
+      ],
+    };
   if (key === 'usn' && p.entity !== 'ip')
     return { ...guides.fns, source: 'https://www.nalog.gov.ru/rn77/taxation/taxes/usn/' };
   if (key === 'ens' && p.entity !== 'ip')

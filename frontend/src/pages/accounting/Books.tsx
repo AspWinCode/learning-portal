@@ -27,6 +27,7 @@ import { api } from '../../services/api/client';
 import { Profile, dateLabel, download, errorText, label, money } from './model';
 import { Action, Book, Editor, months, Values } from './bookTypes';
 import { Monthly, Tax } from './Calculations';
+import { Regime } from './Regime';
 import { VoucherForm } from './VoucherForm';
 
 const cash = (v: number) => money(v / 100);
@@ -43,6 +44,7 @@ const tabs = [
   'Зарплата',
   'Амортизация',
   'УСН и XML',
+  'Налоги и льготы',
 ];
 function Grid({ columns, rows, sums }: { columns: string[]; rows: Values; sums: number[] }) {
   if (!rows.length) return <Alert severity="info">В выбранном периоде нет данных для этого регистра.</Alert>;
@@ -208,7 +210,7 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
           </Stack>
         </Stack>
         <Stack {...row} mt={1}>
-          {[7, 8, 9].map((n) => (
+          {(p.regime === 'usn' || p.regime === 'net' ? [10, 9, 7, 8] : [10, 7, 8]).map((n) => (
             <Button
               key={n}
               size="small"
@@ -351,6 +353,7 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
               reload={reload}
             />
           )}
+          {tab === 10 && book && <Regime key={p.id + '-' + book.version} p={p} book={book} />}
           {tab === 9 && book && <Tax key={p.id + '-' + book.version} p={p} book={book} />}
           {[0, 1, 3, 4].includes(tab) && (
             <TextField

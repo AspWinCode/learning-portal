@@ -134,7 +134,11 @@ export function ProfileForm({
             patch({
               entity: e.target.value,
               patents: [],
-              regime: p.regime === 'psn' ? 'unknown' : p.regime,
+              regime: 'unknown',
+              plan: '',
+              plan_date: null,
+              planned_patent: false,
+              confirmed_regime: false,
               funds: 'unknown',
             })
           }
@@ -195,10 +199,25 @@ export function ProfileForm({
         value={p.regime}
         onChange={(e) => patch({ regime: e.target.value })}
       >
-        {options(Object.fromEntries(Object.entries(regimes).filter(([k]) => ip || k !== 'psn')))}
+        {options(
+          Object.fromEntries(
+            Object.entries(regimes).filter(
+              ([k]) => (ip || k !== 'psn') && (k !== 'ausn' || p.entity === 'ooo'),
+            ),
+          ),
+        )}
       </TextField>
       <Box sx={grid}>
-        {question('employees', 'Работники, включая директора')}
+        {question('employees', 'Наёмные работники')}
+        <FormControlLabel
+          control={
+            <Checkbox
+              checked={!!p.confirmed_regime}
+              onChange={(e) => patch({ confirmed_regime: e.target.checked })}
+            />
+          }
+          label="Режим подтверждён владельцем"
+        />
         {question('contracts', 'Выплаты по ГПХ')}
         {question('vat', 'Обязанность по НДС')}
         {p.entity === 'ano' && question('funds', 'Целевые поступления')}
@@ -215,6 +234,67 @@ export function ProfileForm({
           onChange={(e) => patch({ responsible: e.target.value })}
         />
       </Box>
+      <Typography fontWeight={700}>Реквизиты и переходы</Typography>
+      <TextField
+        label="Полное наименование"
+        value={p.legal_name || ''}
+        onChange={(e) => patch({ legal_name: e.target.value })}
+      />
+      <Box sx={grid}>
+        <TextField
+          label={ip ? 'ОГРНИП' : 'ОГРН'}
+          value={p.ogrn || ''}
+          onChange={(e) => patch({ ogrn: e.target.value })}
+        />
+        {!ip && (
+          <TextField label="КПП" value={p.kpp || ''} onChange={(e) => patch({ kpp: e.target.value })} />
+        )}
+        <TextField label="ОКВЭД" value={p.okved || ''} onChange={(e) => patch({ okved: e.target.value })} />
+        <TextField label="ОКПО" value={p.okpo || ''} onChange={(e) => patch({ okpo: e.target.value })} />
+        <TextField
+          label="План перехода"
+          select
+          value={p.plan || ''}
+          onChange={(e) => patch({ plan: e.target.value, plan_sent: false, plan_date: null })}
+        >
+          <MenuItem value="">Без смены режима</MenuItem>
+          <MenuItem value="usn">УСН 6%</MenuItem>
+          {p.entity === 'ooo' && <MenuItem value="ausn">АУСН 8%</MenuItem>}
+        </TextField>
+        {p.plan && (
+          <TextField
+            {...dateProps}
+            label="Плановая дата"
+            value={p.plan_date || ''}
+            onChange={(e) => patch({ plan_date: e.target.value || null })}
+          />
+        )}
+      </Box>
+      {p.plan && (
+        <FormControlLabel
+          control={
+            <Checkbox checked={!!p.plan_sent} onChange={(e) => patch({ plan_sent: e.target.checked })} />
+          }
+          label="Уведомление о переходе подано"
+        />
+      )}
+      {ip && (
+        <FormControlLabel
+          control={
+            <Checkbox
+              checked={!!p.planned_patent}
+              onChange={(e) => patch({ planned_patent: e.target.checked })}
+            />
+          }
+          label="Планируется патент. Добавьте его ниже только после получения"
+        />
+      )}
+      <TextField
+        multiline
+        label="Сведения и основания"
+        value={p.notes || ''}
+        onChange={(e) => patch({ notes: e.target.value })}
+      />
       {ip && (
         <>
           {p.patents.map((pat, i) => {
@@ -540,5 +620,16 @@ export function nextProfile(p: Profile) {
     region: p.region,
     responsible: p.responsible,
     accounts: p.accounts,
+    ogrn: p.ogrn,
+    kpp: p.kpp,
+    okpo: p.okpo,
+    okved: p.okved,
+    legal_name: p.legal_name,
+    notes: p.notes,
+    regime: p.regime,
+    plan: p.plan,
+    planned_patent: p.planned_patent,
+    plan_date: p.plan_date,
+    plan_sent: p.plan_sent,
   };
 }

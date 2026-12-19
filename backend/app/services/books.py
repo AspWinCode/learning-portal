@@ -230,7 +230,7 @@ def valid_line(p, d, leg):
     else:
         require(not leg.patent, "Для этой строки номер патента не нужен")
         if leg.tax != "none":
-            require(p.settings["regime"] in ("usn", "net", "osno"), "Уточните режим для налогового регистра")
+            require(p.settings["regime"] in ("usn", "net", "osno","ausn"), "Уточните режим для налогового регистра")
         if leg.tax in ("expense", "cost_refund"):
             require(p.settings["regime"] in ("net", "osno"), "Расходы не уменьшают базу выбранного режима")
     return line(

@@ -35,7 +35,18 @@ class ProfileInput(BaseModel):
     year: int = Field(ge=2025, le=2027)
     start: date
     region: str = Field(default="", max_length=100)
-    regime: Literal["unknown", "usn", "net", "osno", "psn", "other"]
+    regime: Literal["unknown", "usn", "net", "osno", "psn", "ausn", "other"]
+    ogrn: str = Field("", pattern=r"^(?:[0-9]{13}|[0-9]{15})?$")
+    kpp: str = Field("", pattern=r"^(?:[0-9]{9})?$")
+    okpo: str = Field("", max_length=14)
+    okved: str = Field("", max_length=16)
+    legal_name: str = Field("", max_length=400)
+    notes: str = Field("", max_length=800)
+    plan: Literal["", "usn", "ausn"] = ""
+    plan_date: date | None = None
+    plan_sent: bool = False
+    confirmed_regime: bool = False
+    planned_patent: bool = False
     employees: Answer = "unknown"
     contracts: Answer = "unknown"
     vat: Answer = "unknown"
@@ -54,6 +65,10 @@ class ProfileInput(BaseModel):
             raise ValueError("Для ИП укажите 12 цифр ИНН, для организаций — 10")
         if self.entity != "ip" and (self.regime == "psn" or self.patents):
             raise ValueError("Патенты доступны только для ИП")
+        if self.regime == "ausn" and (self.entity != "ooo" or self.patents or self.start.day != 1):
+            raise ValueError("Для АУСН ООО укажите начало месяца без совмещения режимов")
+        if self.plan == "ausn" and self.entity != "ooo":
+            raise ValueError("Переход на АУСН здесь настроен для ООО")
         numbers = set()
         for p in self.patents:
             if not p.number.strip() or p.number.strip() in numbers:
@@ -103,7 +118,54 @@ def schedule(p: ProfileInput):
             "fns",
             "Автоматических расчётов для этого режима нет. Добавьте сроки из кабинета вручную.",
         )
-    if p.vat == "unknown":
+    if not p.confirmed_regime and p.regime not in ("unknown", "other"):
+        result["regime-proof"] = dict(
+            due=min(p.start, today()),
+            kind="review",
+            channel="fns",
+            title="Подтвердить режим и дату перехода",
+            reason="Проверьте уведомление и ответ ФНС. Для ИП на ОСНО переход на УСН обычно возможен с начала года. План в LMS ничего не меняет в ФНС.",
+        )
+    if ip and p.planned_patent and not p.patents:
+        result["patent-plan"] = dict(
+            due=min(today(), date(y, 12, 31)),
+            kind="review",
+            channel="patent",
+            title="Проверить заявление и дату начала патента",
+            reason="Подайте заявление минимум за 10 рабочих дней. До получения патента не переносите на него доходы.",
+        )
+    if p.plan:
+        title = "АУСН 8%" if p.plan == "ausn" else "УСН 6%"
+        result["plan"] = dict(
+            due=min(p.start, today()) if p.start > today() else max(p.start, min(today(), date(y, 12, 31))),
+            kind="review",
+            channel="fns",
+            title=(
+                "Получить подтверждение перехода на "
+                if p.plan_sent
+                else "Проверить и подать уведомление о переходе на "
+            )
+            + title,
+            reason="Плановая дата "
+            + (str(p.plan_date) if p.plan_date else "не задана")
+            + ". Это дата внутренней проверки. Подтвердите доступность режима, срок и результат в кабинете. Действующий режим не меняется автоматически.",
+        )
+    if p.entity == "ooo" and y >= 2026 and p.regime != "ausn":
+        review(
+            "director",
+            "Сверить взносы директора и РСВ даже без выручки",
+            "sfr",
+            "С 2026 года проверьте базу за каждый месяц полномочий руководителя коммерческой организации и расчёты РСВ. При общем тарифе за полный месяц база не ниже федерального МРОТ.",
+            max(p.start, min(today(), date(y, 12, 31))),
+        )
+    if p.regime == "ausn":
+        review(
+            "ausn-right",
+            "Проверить право на АУСН",
+            "internal",
+            "Сверьте регион, среднюю численность до 5 человек, доход до 60 млн ₽, активы, виды деятельности, счета только в уполномоченных банках и безналичные выплаты.",
+        )
+    if p.vat == "unknown" and p.regime != "ausn":
         review(
             "vat-check",
             "Определить обязанность по НДС",
@@ -239,8 +301,17 @@ def schedule(p: ProfileInput):
                 f"Декларация НДС за {i} квартал",
                 "report",
                 "vat",
-                "Проверьте обязанность, способ сдачи и добавьте применимые сроки уплаты отдельно.",
+                "Сверьте книгу продаж и покупок, проверьте способ сдачи и сроки уплаты.",
             )
+            for step in range(3):
+                add(
+                    f"vat-pay-{i}-{step}",
+                    workday(date(year, month + step, 28)),
+                    f"НДС · доля {step + 1} за {i} квартал",
+                    "payment",
+                    "ens",
+                    "Обычный порядок для плательщика НДС. Проверьте исключения, переносы, сумму и ЕНС.",
+                )
         if i < 4 and (p.regime in ("usn", "net") or (ip and p.regime == "osno")):
             tax = "НДФЛ" if p.regime == "osno" else "УСН"
             why = "Проверьте сумму за период и необходимость уведомления, включая изменения ранее исчисленных авансов."
@@ -263,7 +334,38 @@ def schedule(p: ProfileInput):
                 "Внутренняя ежемесячная проверка назначенных форм.",
                 first,
             )
-        if "yes" in (p.employees, p.contracts):
+        if p.regime == "ausn":
+            yy, mm = (y + 1, 1) if m == 12 else (y, m + 1)
+            for day, code, title, kind in [
+                (7, "bank", "Сверить разметку операций", "review"),
+                (15, "calc", "Проверить расчёт ФНС", "review"),
+                (25, "pay", "Уплатить налог", "payment"),
+            ]:
+                add(
+                    f"ausn-{code}-{m}",
+                    date(yy, mm, day),
+                    f"АУСН · {title} за {m:02}.{y}",
+                    kind,
+                    "fns",
+                    "Сверьте ККТ, банк и внесённые вручную операции в кабинете АУСН. Налог определяет ФНС. Проверьте перенос срока.",
+                )
+            add(
+                f"accident-{m}",
+                date(yy, mm, 15),
+                f"Травматизм · {m:02}.{y}",
+                "payment",
+                "sfr",
+                "Сверьте фиксированный взнос СФР за организацию, без повторного начисления на каждого работника.",
+            )
+            if "yes" in (p.employees, p.contracts):
+                review(
+                    f"personnel-{m}",
+                    "АУСН · проверить выплаты и кадровые события",
+                    "sfr",
+                    "Проверьте сведения для банка, НДФЛ и применимые разделы ЕФС-1. Кадровые события проверяйте сразу.",
+                    first,
+                )
+        elif "yes" in (p.employees, p.contracts):
             review(
                 f"employer-{m}",
                 "Сверить обязанности работодателя",

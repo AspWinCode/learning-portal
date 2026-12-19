@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, defer
 from app.database import get_db
 from app.models import AccountingProfile, AccountingTask, BookVoucher, BookPackage, User
 from app.routers.accounting import owner, profile_for
-from app.services import books, book_calc, usn_xml
+from app.services import books, book_calc, usn_xml, regimes
 from app.services.books import require
 from app.services.book_reports import prepare, workbook
 
@@ -274,3 +274,12 @@ def usn(pid: int, data: usn_xml.Return, response: Response, db: Session = Depend
     name, content = usn_xml.declaration(p, rows, data)
     response.headers["Cache-Control"] = "no-store"
     return dict(name=name, content=base64.b64encode(content).decode(), draft=books.closed_month(rows) != 12)
+
+
+@router.post("/profiles/{pid}/regimes")
+def regime_calculation(
+    pid: int, data: regimes.Options, response: Response, db: Session = Depends(get_db), user: User = Depends(owner)
+):
+    p = profile_for(db, user, pid)
+    response.headers["Cache-Control"] = "no-store"
+    return regimes.calculate(p, books.entries(db, p), data)

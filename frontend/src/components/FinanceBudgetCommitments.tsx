@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress,
+  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, LinearProgress,
   MenuItem, Paper, Stack, TextField, Typography,
 } from '@mui/material';
 import { financeApi } from '../services/api';
@@ -8,8 +8,8 @@ import type { BudgetCommitment, BudgetCommitmentCandidate, BudgetCommitmentData 
 import { extractApiError } from '../utils/extractApiError';
 
 type Article = { id: number; name: string };
-type Form = { id?: number; title: string; article: string; due: string; amount: string };
-type DialogState = { mode: 'form'; form: Form } | { mode: 'link' | 'delete' | 'unlink'; row: BudgetCommitment };
+type Form = { id?: number; title: string; article: string; due: string; amount: string; recurring?: boolean };
+type DialogState = { mode: 'form'; form: Form } | { mode: 'link' | 'delete' | 'unlink' | 'stop'; row: BudgetCommitment };
 interface Props {
   projectId: number;
   month: string;
@@ -26,6 +26,11 @@ const localToday = () => {
   const now = new Date();
   return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
 };
+const nextPeriod = (period: string) => {
+  const [year, month] = period.split('-').map(Number);
+  return month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, '0')}`;
+};
+const formatPeriod = (period: string) => period.split('-').reverse().join('.');
 const validAmount = (value: string) => /^\d{1,12}(?:[.,]\d{1,2})?$/.test(value) && Number(value.replace(',', '.')) > 0;
 
 export default function FinanceBudgetCommitments({
@@ -57,13 +62,13 @@ export default function FinanceBudgetCommitments({
   useEffect(() => {
     if (linkId === null) return;
     let active = true;
-    void financeApi.listBudgetCommitmentCandidates(linkId).then((result) => {
+    void financeApi.listBudgetCommitmentCandidates(linkId, linkId < 0 ? month : undefined).then((result) => {
       if (active) setCandidates(result);
     }).catch((failure) => {
       if (active) setActionError(extractApiError(failure, 'Не удалось найти операции журнала.'));
     });
     return () => { active = false; };
-  }, [linkId]);
+  }, [linkId, month]);
 
   const open = (next: DialogState) => {
     setNotice('');
@@ -79,6 +84,8 @@ export default function FinanceBudgetCommitments({
   const canSave = form && form.title.trim() && articles.some((article) => String(article.id) === form.article)
     && /^\d{4}-\d{2}-\d{2}$/.test(form.due) && validAmount(form.amount);
   const today = localToday();
+  const thisPeriod = today.slice(0, 7);
+  const stopPeriod = nextPeriod(month > thisPeriod ? month : thisPeriod);
   const pending = rows?.filter((row) => row.status !== 'paid')
     .reduce((sum, row) => sum + Math.round(row.amount * 100), 0) ?? 0;
   const free = remainingCents === null ? null : remainingCents - pending;
@@ -91,29 +98,37 @@ export default function FinanceBudgetCommitments({
     setBusy(true);
     setActionError('');
     try {
+      if (dialog.mode === 'stop' && dialog.row.recurrence_id) {
+        await financeApi.stopBudgetRecurrence(dialog.row.recurrence_id, stopPeriod);
+        setNotice(`Повтор остановлен с ${formatPeriod(stopPeriod)}. Ранее запланированные месяцы и журнал не изменились.`);
+        setReload((value) => value + 1);
+        setDialog(null);
+        return;
+      }
       let result: BudgetCommitment | null = null;
       if (dialog.mode === 'form') {
-        const { id, title, article, due, amount } = dialog.form;
+        const { id, title, article, due, amount, recurring } = dialog.form;
         const payload: BudgetCommitmentData = {
           title: title.trim(), article_id: Number(article), due_date: due, amount: Number(amount.replace(',', '.')),
         };
         result = id
           ? await financeApi.editBudgetCommitment(id, payload)
-          : await financeApi.createBudgetCommitment({ target_id: projectId, ...payload });
-        setNotice(result.due_date.startsWith(month + '-') ? 'Предстоящий расход сохранён.' : 'Расход сохранён в другом месяце.');
+          : await financeApi.createBudgetCommitment({ target_id: projectId, ...payload, ...(recurring ? { repeat_monthly: true } : {}) });
+        setNotice(recurring ? 'Регулярный расход сохранён.' : result.due_date.startsWith(month + '-') ? 'Предстоящий расход сохранён.' : 'Расход сохранён в другом месяце.');
       } else if (dialog.mode === 'delete') {
-        await financeApi.deleteBudgetCommitment(dialog.row.id);
-        setNotice('Предстоящий расход удалён. Журнал не изменился.');
+        await financeApi.deleteBudgetCommitment(dialog.row.id, dialog.row.id < 0 ? month : undefined);
+        setNotice(dialog.row.recurrence_id ? 'Этот месяц пропущен. Повтор и журнал не изменились.' : 'Предстоящий расход удалён. Журнал не изменился.');
       } else {
         const isLink = dialog.mode === 'link';
-        result = await financeApi.linkBudgetCommitmentPayment(dialog.row.id, isLink ? Number(selection) : null);
+        result = await financeApi.linkBudgetCommitmentPayment(dialog.row.id, isLink ? Number(selection) : null, dialog.row.id < 0 ? month : undefined);
         setNotice(isLink ? 'Расход связан с записью журнала.' : 'Связь снята. Операция осталась в журнале.');
       }
       const editedId = dialog.mode === 'form' ? dialog.form.id : dialog.row.id;
       const updated = result;
       setRows((current) => [
         ...(current ?? []).filter((row) => row.id !== editedId),
-        ...(updated?.due_date.startsWith(month + '-') ? [updated] : []),
+        ...(updated?.due_date.startsWith(month + '-') && (!updated.recurrence_ends_before ||
+          updated.due_date < updated.recurrence_ends_before || updated.transaction_id !== null) ? [updated] : []),
       ].sort((a, b) => a.due_date.localeCompare(b.due_date) || a.id - b.id));
       setDialog(null);
     } catch (failure) {
@@ -173,20 +188,26 @@ export default function FinanceBudgetCommitments({
           <Stack direction="row" flexWrap="wrap" spacing={0.75} alignItems="center" useFlexGap>
             <Chip size="small" color={row.status === 'paid' ? 'success' : row.status === 'review' || row.due_date < today ? 'warning' : 'default'}
               label={row.status === 'paid' ? `В журнале №${row.transaction_id}` : row.status === 'review' ? 'Связь нужно проверить' : row.due_date < today ? 'Просрочено' : 'К оплате'} />
+            {row.recurrence_id && <Chip size="small" variant="outlined" label={row.recurrence_ends_before
+              ? `Не повторяется с ${formatPeriod(row.recurrence_ends_before.slice(0, 7))}`
+              : 'Каждый месяц'} />}
             {canEdit && (row.transaction_id === null ? <>
               <Button size="small" onClick={() => open({ mode: 'link', row })}>Связать с журналом</Button>
-              <Button size="small" onClick={() => open({ mode: 'form', form: {
+              {!row.recurrence_id && <Button size="small" onClick={() => open({ mode: 'form', form: {
                 id: row.id, title: row.title, article: String(row.article_id), amount: String(row.amount), due: row.due_date,
-              } })}>Изменить</Button>
-              <Button size="small" onClick={() => open({ mode: 'delete', row })}>Удалить</Button>
+              } })}>Изменить</Button>}
+              <Button size="small" onClick={() => open({ mode: 'delete', row })}>{row.recurrence_id ? 'Пропустить месяц' : 'Удалить'}</Button>
             </> : <Button size="small" onClick={() => open({ mode: 'unlink', row })}>Снять связь</Button>)}
+            {canEdit && row.recurrence_id && !row.recurrence_ends_before &&
+              <Button size="small" onClick={() => open({ mode: 'stop', row })}>Остановить повтор</Button>}
           </Stack>
         </Stack>)}
       </>}
     </Stack>
     <Dialog open={dialog !== null} onClose={() => { if (!busy) setDialog(null); }} fullWidth maxWidth="xs">
       <DialogTitle>{dialog?.mode === 'link' ? 'Связать с оплаченным расходом' :
-        dialog?.mode === 'delete' ? 'Удалить предстоящий расход?' :
+        dialog?.mode === 'delete' ? (dialog.row.recurrence_id ? 'Пропустить расход в этом месяце?' : 'Удалить предстоящий расход?') :
+          dialog?.mode === 'stop' ? 'Остановить ежемесячный повтор?' :
           dialog?.mode === 'unlink' ? 'Снять связь с журналом?' :
             form?.id ? 'Изменить предстоящий расход' : 'Новый предстоящий расход'}</DialogTitle>
       <DialogContent>
@@ -204,7 +225,13 @@ export default function FinanceBudgetCommitments({
               InputLabelProps={{ shrink: true }} onChange={(e) => updateForm({ due: e.target.value })} />
             <TextField size="small" label="Сумма, ₽" value={form.amount} disabled={busy}
               inputProps={{ inputMode: 'decimal', maxLength: 15 }} onChange={(e) => updateForm({ amount: e.target.value })} />
-            <Typography variant="caption" color="text.secondary">Это план, запись об оплате не создаётся.</Typography>
+            {!form.id && <FormControlLabel
+              control={<Checkbox checked={!!form.recurring} onChange={(e) => updateForm({ recurring: e.target.checked })} disabled={busy} />}
+              label="Повторять каждый месяц"
+            />}
+            <Typography variant="caption" color="text.secondary">{form.recurring
+              ? 'Если в месяце нет выбранного числа, расход появится на последний день. Оплата не создаётся.'
+              : 'Это план, запись об оплате не создаётся.'}</Typography>
           </>}
           {dialog?.mode === 'link' && <>
             <Typography variant="body2">Выбери уже внесённую оплату с той же суммой и статьёй за этот месяц.</Typography>
@@ -218,7 +245,11 @@ export default function FinanceBudgetCommitments({
             </TextField>}
           </>}
           {dialog?.mode === 'delete' && <Typography variant="body2">
-            «{dialog.row.title}» исчезнет из плана. Журнал не изменится.
+            «{dialog.row.title}» исчезнет из плана этого месяца. {dialog.row.recurrence_id
+              ? 'В следующих месяцах повторится как обычно. ' : ''}Журнал не изменится.
+          </Typography>}
+          {dialog?.mode === 'stop' && <Typography variant="body2">
+            «{dialog.row.title}» перестанет появляться с {formatPeriod(stopPeriod)}. Предыдущие месяцы и записи журнала сохранятся.
           </Typography>}
           {dialog?.mode === 'unlink' && <Typography variant="body2">
             «{dialog.row.title}» снова будет учитываться в сумме к оплате. Запись журнала не удалится.
@@ -229,7 +260,8 @@ export default function FinanceBudgetCommitments({
         <Button onClick={() => setDialog(null)} disabled={busy}>Отмена</Button>
         <Button variant="contained" disabled={busy || (dialog?.mode === 'form' && !canSave) || (dialog?.mode === 'link' && !selection)}
           onClick={() => void submit()}>
-          {dialog?.mode === 'link' ? 'Связать' : dialog?.mode === 'delete' ? 'Удалить из плана' :
+          {dialog?.mode === 'link' ? 'Связать' : dialog?.mode === 'delete' ? (dialog.row.recurrence_id ? 'Пропустить месяц' : 'Удалить из плана') :
+            dialog?.mode === 'stop' ? 'Остановить повтор' :
             dialog?.mode === 'unlink' ? 'Снять связь' : 'Сохранить расход'}
         </Button>
       </DialogActions>

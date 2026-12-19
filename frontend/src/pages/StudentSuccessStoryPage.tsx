@@ -69,6 +69,9 @@ const StudentSuccessStoryPage: React.FC = () => {
     if (proofs.length + selected.length > 10) { setError('Можно прикрепить не больше 10 подтверждений.'); return; }
     if (selected.some((file) => !file.type.startsWith('image/') && file.type !== 'application/pdf')) { setError('Подтверждения должны быть изображениями или PDF-файлами.'); return; }
     if (selected.some((file) => file.size > 8 * 1024 * 1024)) { setError('Каждый файл подтверждения должен быть не больше 8 МБ.'); return; }
+    const currentSize = proofs.reduce((sum, proof) => sum + proof.data.length, 0) + photo.length;
+    const selectedSize = selected.reduce((sum, file) => sum + file.size, 0);
+    if (currentSize + selectedSize * 1.4 > 24 * 1024 * 1024) { setError('Общий размер анкеты с файлами не должен превышать 24 МБ.'); return; }
     Promise.all(selected.map((file) => new Promise<{ name: string; data: string }>((resolve, reject) => {
       const reader = new FileReader(); reader.onload = () => resolve({ name: file.name, data: String(reader.result || '') }); reader.onerror = reject; reader.readAsDataURL(file);
     }))).then((loaded) => setProofs((prev) => [...prev, ...loaded])).catch(() => setError('Не удалось прочитать файл.'));

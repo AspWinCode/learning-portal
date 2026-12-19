@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
+import hashlib
 import json
 import os
 import re
@@ -339,18 +340,46 @@ def _set_json_setting(db: Session, key: str, value) -> None:
         db.add(setting)
 
 
+def _student_success_story_fingerprint(answers: Any) -> str:
+    """Stable key for one questionnaire response, ignoring binary attachments."""
+    if not isinstance(answers, dict):
+        return ""
+    comparable = {
+        key: value
+        for key, value in answers.items()
+        if key not in {"photo_data_url", "proof_data_urls"}
+    }
+    raw = json.dumps(comparable, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def _get_student_success_story_summaries(db: Session):
-    """Удаляет тяжёлые data URL на стороне PostgreSQL до передачи ответа приложению."""
+    """Удаляет data URL и точные дубли до передачи списка в интерфейс владельца."""
     row = db.execute(text("""
+        WITH source AS (
+            SELECT story, ordinality,
+                   md5((COALESCE(story->'answers', '{}'::jsonb)
+                        - 'photo_data_url' - 'proof_data_urls')::text) AS fingerprint
+            FROM app_settings,
+                 jsonb_array_elements(value::jsonb) WITH ORDINALITY AS item(story, ordinality)
+            WHERE key = :key
+        ), ranked AS (
+            SELECT story, ordinality,
+                   row_number() OVER (
+                       PARTITION BY fingerprint
+                       ORDER BY (story->>'created_at')::timestamptz DESC NULLS LAST, ordinality DESC
+                   ) AS duplicate_number
+            FROM source
+        )
         SELECT COALESCE(
             jsonb_agg(
                 (story - 'answers') || jsonb_build_object(
                     'answers', (story->'answers') - 'photo_data_url' - 'proof_data_urls'
                 )
-            ), '[]'::jsonb
+                ORDER BY (story->>'created_at')::timestamptz DESC NULLS LAST, ordinality DESC
+            ) FILTER (WHERE duplicate_number = 1), '[]'::jsonb
         )
-        FROM app_settings, jsonb_array_elements(value::jsonb) AS story
-        WHERE key = :key
+        FROM ranked
     """), {"key": STUDENT_SUCCESS_STORIES_KEY}).scalar_one()
     return row if isinstance(row, list) else []
 
@@ -1522,6 +1551,14 @@ async def submit_student_success_story(
     stories = _get_json_setting(db, STUDENT_SUCCESS_STORIES_KEY) or []
     if not isinstance(stories, list):
         stories = []
+    fingerprint = _student_success_story_fingerprint(answers)
+    if any(
+        _student_success_story_fingerprint(story.get("answers")) == fingerprint
+        for story in stories
+        if isinstance(story, dict)
+    ):
+        # A browser retry after a network timeout must not create another story.
+        return {"ok": True, "duplicate": True}
     stories.insert(0, {
         "id": secrets.token_urlsafe(12),
         "created_at": datetime.now(timezone.utc).isoformat(),

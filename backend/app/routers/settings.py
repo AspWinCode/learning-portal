@@ -341,13 +341,18 @@ def _set_json_setting(db: Session, key: str, value) -> None:
 
 
 def _student_success_story_fingerprint(answers: Any) -> str:
-    """Stable key for one questionnaire response, ignoring binary attachments."""
+    """Stable key for one visible story, ignoring publication-only materials."""
     if not isinstance(answers, dict):
         return ""
     comparable = {
         key: value
         for key, value in answers.items()
-        if key not in {"photo_data_url", "proof_data_urls"}
+        if key not in {
+            "photo_data_url",
+            "proof_data_urls",
+            "achievement_proofs",
+            "publication_consent",
+        }
     }
     raw = json.dumps(comparable, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -359,7 +364,8 @@ def _get_student_success_story_summaries(db: Session):
         WITH source AS (
             SELECT story, ordinality,
                    md5((COALESCE(story->'answers', '{}'::jsonb)
-                        - 'photo_data_url' - 'proof_data_urls')::text) AS fingerprint
+                        - 'photo_data_url' - 'proof_data_urls'
+                        - 'achievement_proofs' - 'publication_consent')::text) AS fingerprint
             FROM app_settings,
                  jsonb_array_elements(value::jsonb) WITH ORDINALITY AS item(story, ordinality)
             WHERE key = :key
@@ -375,6 +381,7 @@ def _get_student_success_story_summaries(db: Session):
             jsonb_agg(
                 (story - 'answers') || jsonb_build_object(
                     'answers', (story->'answers') - 'photo_data_url' - 'proof_data_urls'
+                        - 'achievement_proofs' - 'publication_consent'
                 )
                 ORDER BY (story->>'created_at')::timestamptz DESC NULLS LAST, ordinality DESC
             ) FILTER (WHERE duplicate_number = 1), '[]'::jsonb

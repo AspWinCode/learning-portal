@@ -38,6 +38,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { hasPermission } from '../utils/permissions';
 import { extractApiError } from '../utils/extractApiError';
 import * as smm from '../services/smmProjectsApi';
+import SmmAnalyticsTab from './SmmAnalyticsTab';
 
 const VisualReferencePicker: React.FC<{
   projectCode: string;
@@ -2526,6 +2527,7 @@ const SmmProjectsPage: React.FC = () => {
     { label: 'Черновики', node: <DraftsWorkspaceTab /> },
     { label: 'Запланированные', node: <PublicationsListTab state="scheduled" reloadKey={reloadKey} /> },
     { label: 'Отправленные', node: <PublicationsListTab state="sent" reloadKey={reloadKey} /> },
+    { label: 'Аналитика', node: <SmmAnalyticsTab /> },
     { label: 'Контекст проекта', node: <KnowledgeWorkspaceTab /> },
     { label: 'Настройки', node: <ProjectSettingsTab /> },
     { label: 'Создание', node: <ComposeTab onPublished={() => setReloadKey((k) => k + 1)} /> },

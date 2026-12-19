@@ -12,7 +12,7 @@ from io import BytesIO
 from datetime import datetime
 from urllib.parse import quote
 from fastapi.responses import StreamingResponse
-from typing import List, Optional
+from typing import List, Literal, Optional
 from xml.sax.saxutils import escape as xml_escape
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
@@ -65,6 +65,7 @@ from app.schemas.smm_projects import (
     VisualReferenceOptionsOut,
 )
 from app.services.smm_projects import access as access_svc
+from app.services.smm_projects import analytics as analytics_svc
 from app.services.smm_projects import assets as assets_svc
 from app.services.smm_projects import channels as channels_svc
 from app.services.smm_projects import content_plans as content_plans_svc
@@ -565,6 +566,18 @@ def list_content_plans(
     project = _get_accessible_project(db, code, current_user)
     items = content_plans_svc.list_plans(db, project)
     return ContentPlanList(items=items, total=len(items))
+
+
+@router.get("/projects/{code}/analytics")
+def project_analytics(
+    code: str,
+    days: int = Query(30, ge=7, le=90),
+    metric: Literal["auto", "views", "reach", "likes", "comments", "saved", "shares", "reposts"] = "auto",
+    db: Session = Depends(get_db),
+    current_user: User = Depends(auth.require_permission("smm_projects.access")),
+):
+    project = _get_accessible_project(db, code, current_user)
+    return analytics_svc.project_analytics(db, project.id, days, metric)
 
 
 @router.get("/projects/{code}/content-plans/readiness", response_model=ContentPlanReadinessOut)

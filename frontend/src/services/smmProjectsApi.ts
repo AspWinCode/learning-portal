@@ -576,3 +576,33 @@ export const deletePublicationRecord = (publicationId: number): Promise<void> =>
 
 export const listContentPublishLogs = (contentId: number): Promise<PublishLog[]> =>
   api.get(`${BASE}/content/${contentId}/publish-logs`).then((r) => r.data);
+
+export interface AnalyticsSlice {
+  dimension: 'rubric' | 'format' | 'genre';
+  label: string;
+  posts: number;
+  measured_posts: number;
+  median: number | null;
+}
+
+export interface ChannelAnalytics {
+  channel: string;
+  posts: number;
+  metrics_posts: number;
+  updated_at: string | null;
+  totals: Record<string, { total: number; posts: number }>;
+  primary_metric: string;
+  slices: AnalyticsSlice[];
+  suggestions: Array<AnalyticsSlice & { baseline: number }>;
+}
+
+export interface ProjectAnalytics {
+  days: number;
+  since: string;
+  until: string;
+  limited: boolean;
+  channels: ChannelAnalytics[];
+}
+
+export const getProjectAnalytics = (code: string, days: number, metric: string): Promise<ProjectAnalytics> =>
+  api.get(`${BASE}/projects/${encodeURIComponent(code)}/analytics`, { params: { days, metric } }).then((r) => r.data);

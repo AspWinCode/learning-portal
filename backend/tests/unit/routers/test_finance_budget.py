@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from app import auth
 from app.database import get_db
-from app.models import ActionLog, BudgetEntry, FinanceArticle, FinanceTarget, FinanceTransaction
+from app.models import ActionLog, BudgetCommitment, BudgetEntry, FinanceArticle, FinanceTarget, FinanceTransaction
 from app.routers import finance
 
 PERIOD = "2026-12"
@@ -22,7 +22,7 @@ FOREIGN_TARGET = 2
 def budget_api(monkeypatch):
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     with engine.begin() as conn:
-        for model in (FinanceTarget, FinanceArticle, FinanceTransaction, BudgetEntry, ActionLog):
+        for model in (FinanceTarget, FinanceArticle, FinanceTransaction, BudgetEntry, BudgetCommitment, ActionLog):
             model.__table__.create(conn)
 
     def test_db():
@@ -133,3 +133,90 @@ def test_budget_rejects_negative_limit_and_invalid_month_without_writing(budget_
     assert invalid_date.status_code == 422
     with Session(engine) as db:
         assert db.query(BudgetEntry).count() == 0
+
+
+COMMITMENTS = "/api/finance/budget/commitments"
+PLANNED = {"title": " Хостинг ", "article_id": 11, "due_date": "2026-12-30", "amount": "750.05"}
+
+
+def test_commitment_crud_month_and_project_isolation_no_ledger_write(budget_api):
+    client, engine = budget_api
+    response = client.post(COMMITMENTS, json={**PLANNED, "target_id": TARGET})
+    assert response.status_code == 201, response.text
+    item = response.json()
+    assert item["title"] == "Хостинг" and item["status"] == "pending" and item["amount"] == 750.05
+    assert client.get(COMMITMENTS, params={"target_id": TARGET, "period": PERIOD}).json() == [item]
+    assert client.get(COMMITMENTS, params={"target_id": FOREIGN_TARGET, "period": PERIOD}).json() == []
+    uri = f"{COMMITMENTS}/{item['id']}"
+    updated = client.put(uri, json={**PLANNED, "due_date": "2027-01-03", "amount": 1000}).json()
+    assert updated["due_date"] == "2027-01-03" and updated["amount"] == 1000
+    assert client.get(COMMITMENTS, params={"target_id": TARGET, "period": PERIOD}).json() == []
+    assert client.get(COMMITMENTS, params={"target_id": TARGET, "period": "2027-01"}).json() == [updated]
+    assert client.delete(uri).status_code == 204
+    with Session(engine) as db:
+        assert db.query(FinanceTransaction).count() == db.query(BudgetEntry).count() == 0
+        assert db.query(BudgetCommitment).count() == 0
+
+
+@pytest.mark.parametrize("changes", [
+    {"article_id": 21}, {"article_id": 13}, {"article_id": 14}, {"amount": 0}, {"amount": -50},
+    {"amount": "0.001"}, {"amount": "NaN"}, {"title": "  "}, {"due_date": "2026-12-32"}, {"due_date": "9999-12-01"},
+])
+def test_commitments_reject_invalid_fields(budget_api, changes):
+    client, engine = budget_api
+    assert client.post(COMMITMENTS, json={**PLANNED, **changes, "target_id": TARGET}).status_code == 422
+    with Session(engine) as db:
+        assert db.query(BudgetCommitment).count() == 0
+
+
+def test_commitments_link_existing_exact_expense_once_and_flag_moved_transaction(budget_api):
+    client, engine = budget_api
+    with Session(engine) as db:
+        expenses = [
+            tx(-750.05, 11),
+            tx(750.05, 11, target=FOREIGN_TARGET),
+            tx(750.05, 12),
+            tx(750.05, 11, when=(2027, 1, 1)),
+            tx(750.05, 11, transfer="internal"),
+            tx(750.05, 11, direction="income"),
+            tx(750.06, 11),
+        ]
+        db.add_all(expenses)
+        db.flush()
+        ids = [row.id for row in expenses]
+        db.commit()
+
+    items = [client.post(COMMITMENTS, json={**PLANNED, "target_id": TARGET}).json() for _ in range(2)]
+    a, b = [f"{COMMITMENTS}/{item['id']}" for item in items]
+    assert [row["id"] for row in client.get(f"{a}/candidates").json()] == ids[:1]
+    for wrong in ids[1:]:
+        assert client.put(f"{a}/payment", json={"transaction_id": wrong}).status_code == 409
+    paid = client.put(f"{a}/payment", json={"transaction_id": ids[0]})
+    assert paid.status_code == 200 and paid.json()["status"] == "paid"
+    assert client.put(a, json=PLANNED).status_code == 409
+    assert client.delete(a).status_code == 409
+    assert client.get(f"{b}/candidates").json() == []
+    assert client.put(f"{b}/payment", json={"transaction_id": ids[0]}).status_code == 409
+
+    with Session(engine) as db:
+        db.get(FinanceTransaction, ids[0]).amount = -751
+        db.commit()
+    assert client.get(COMMITMENTS, params={"target_id": TARGET, "period": PERIOD}).json()[0]["status"] == "review"
+    assert client.put(f"{a}/payment", json={"transaction_id": None}).json()["status"] == "pending"
+    with Session(engine) as db:
+        assert db.query(FinanceTransaction).count() == len(ids)
+        assert db.get(FinanceTransaction, ids[0]).amount == -751
+
+
+def test_commitments_finance_read_only_role_cannot_write_or_browse_link_candidates(budget_api, monkeypatch):
+    client, _ = budget_api
+    item_id = client.post(COMMITMENTS, json={**PLANNED, "target_id": TARGET}).json()["id"]
+    monkeypatch.setattr(auth, "has_permission", lambda user, perm: perm == "finance.access")
+    assert client.get(COMMITMENTS, params={"target_id": TARGET, "period": PERIOD}).status_code == 200
+    assert client.post(COMMITMENTS, json={**PLANNED, "target_id": TARGET}).status_code == 403
+    assert client.get(f"{COMMITMENTS}/{item_id}/candidates").status_code == 403
+    assert client.put(f"{COMMITMENTS}/{item_id}", json=PLANNED).status_code == 403
+    assert client.put(f"{COMMITMENTS}/{item_id}/payment", json={"transaction_id": None}).status_code == 403
+    assert client.delete(f"{COMMITMENTS}/{item_id}").status_code == 403
+    monkeypatch.setattr(auth, "has_permission", lambda user, perm: False)
+    assert client.get(COMMITMENTS, params={"target_id": TARGET, "period": PERIOD}).status_code == 403

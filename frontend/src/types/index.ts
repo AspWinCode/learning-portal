@@ -1046,6 +1046,28 @@ export interface BudgetEntry {
   has_plan?: boolean;
 }
 
+export interface BudgetCommitmentData {
+  article_id: number;
+  title: string;
+  due_date: string;
+  amount: number;
+}
+
+export interface BudgetCommitment extends BudgetCommitmentData {
+  id: number;
+  target_id: number;
+  article_name: string;
+  transaction_id: number | null;
+  status: 'pending' | 'paid' | 'review';
+}
+
+export interface BudgetCommitmentCandidate {
+  id: number;
+  occurred_on: string;
+  description: string;
+  amount: number;
+}
+
 export interface MetricDefinition {
   id: number;
   target_id: number;

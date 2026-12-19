@@ -60,6 +60,9 @@ import {
   FinanceTemplateArticleNode,
   FinanceTemplateMetric,
   BudgetEntry,
+  BudgetCommitment,
+  BudgetCommitmentCandidate,
+  BudgetCommitmentData,
   MetricDefinition,
   MetricComputeResult,
   DashboardWidget,
@@ -936,6 +939,29 @@ export const financeApi = {
     entries: Array<{ article_id: number; amount_plan: number }>;
   }): Promise<BudgetEntry[]> => {
     const response = await api.put('/api/finance/budget', payload);
+    return response.data;
+  },
+  listBudgetCommitments: async (targetId: number, period: string): Promise<BudgetCommitment[]> => {
+    const response = await api.get('/api/finance/budget/commitments', { params: { target_id: targetId, period } });
+    return response.data;
+  },
+  createBudgetCommitment: async (payload: BudgetCommitmentData & { target_id: number }): Promise<BudgetCommitment> => {
+    const response = await api.post('/api/finance/budget/commitments', payload);
+    return response.data;
+  },
+  editBudgetCommitment: async (id: number, payload: BudgetCommitmentData): Promise<BudgetCommitment> => {
+    const response = await api.put(`/api/finance/budget/commitments/${id}`, payload);
+    return response.data;
+  },
+  deleteBudgetCommitment: async (id: number): Promise<void> => {
+    await api.delete(`/api/finance/budget/commitments/${id}`);
+  },
+  listBudgetCommitmentCandidates: async (id: number): Promise<BudgetCommitmentCandidate[]> => {
+    const response = await api.get(`/api/finance/budget/commitments/${id}/candidates`);
+    return response.data;
+  },
+  linkBudgetCommitmentPayment: async (id: number, transactionId: number | null): Promise<BudgetCommitment> => {
+    const response = await api.put(`/api/finance/budget/commitments/${id}/payment`, { transaction_id: transactionId });
     return response.data;
   },
   listMetrics: async (targetId?: number): Promise<MetricDefinition[]> => {

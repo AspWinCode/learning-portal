@@ -303,6 +303,11 @@ class BudgetCommitmentData(BaseModel):
 
 class BudgetCommitmentCreate(BudgetCommitmentData):
     target_id: int = Field(gt=0)
+    repeat_monthly: bool = False
+
+
+class BudgetRecurrenceStop(BaseModel):
+    from_period: str = Field(pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$")
 
 
 class BudgetCommitmentLink(BaseModel):
@@ -319,6 +324,8 @@ class BudgetCommitmentResponse(BaseModel):
     amount: float
     transaction_id: Optional[int] = None
     status: Literal["pending", "paid", "review"]
+    recurrence_id: Optional[int] = None
+    recurrence_ends_before: Optional[date] = None
 
 
 class BudgetCommitmentCandidate(BaseModel):

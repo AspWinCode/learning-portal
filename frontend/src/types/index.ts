@@ -1059,6 +1059,8 @@ export interface BudgetCommitment extends BudgetCommitmentData {
   article_name: string;
   transaction_id: number | null;
   status: 'pending' | 'paid' | 'review';
+  recurrence_id?: number | null;
+  recurrence_ends_before?: string | null;
 }
 
 export interface BudgetCommitmentCandidate {

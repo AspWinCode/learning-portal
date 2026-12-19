@@ -945,7 +945,7 @@ export const financeApi = {
     const response = await api.get('/api/finance/budget/commitments', { params: { target_id: targetId, period } });
     return response.data;
   },
-  createBudgetCommitment: async (payload: BudgetCommitmentData & { target_id: number }): Promise<BudgetCommitment> => {
+  createBudgetCommitment: async (payload: BudgetCommitmentData & { target_id: number; repeat_monthly?: boolean }): Promise<BudgetCommitment> => {
     const response = await api.post('/api/finance/budget/commitments', payload);
     return response.data;
   },
@@ -953,16 +953,19 @@ export const financeApi = {
     const response = await api.put(`/api/finance/budget/commitments/${id}`, payload);
     return response.data;
   },
-  deleteBudgetCommitment: async (id: number): Promise<void> => {
-    await api.delete(`/api/finance/budget/commitments/${id}`);
+  deleteBudgetCommitment: async (id: number, period?: string): Promise<void> => {
+    await api.delete(`/api/finance/budget/commitments/${id}`, { params: { period } });
   },
-  listBudgetCommitmentCandidates: async (id: number): Promise<BudgetCommitmentCandidate[]> => {
-    const response = await api.get(`/api/finance/budget/commitments/${id}/candidates`);
+  listBudgetCommitmentCandidates: async (id: number, period?: string): Promise<BudgetCommitmentCandidate[]> => {
+    const response = await api.get(`/api/finance/budget/commitments/${id}/candidates`, { params: { period } });
     return response.data;
   },
-  linkBudgetCommitmentPayment: async (id: number, transactionId: number | null): Promise<BudgetCommitment> => {
-    const response = await api.put(`/api/finance/budget/commitments/${id}/payment`, { transaction_id: transactionId });
+  linkBudgetCommitmentPayment: async (id: number, transactionId: number | null, period?: string): Promise<BudgetCommitment> => {
+    const response = await api.put(`/api/finance/budget/commitments/${id}/payment`, { transaction_id: transactionId }, { params: { period } });
     return response.data;
+  },
+  stopBudgetRecurrence: async (id: number, period: string): Promise<void> => {
+    await api.put(`/api/finance/budget/commitments/recurring/${id}/stop`, { from_period: period });
   },
   listMetrics: async (targetId?: number): Promise<MetricDefinition[]> => {
     const response = await api.get('/api/finance/metrics', { params: targetId != null ? { target_id: targetId } : {} });

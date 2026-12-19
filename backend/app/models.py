@@ -1359,10 +1359,28 @@ class BudgetEntry(Base):
     article = relationship("FinanceArticle", foreign_keys=[article_id])
 
 
+class BudgetRecurrence(Base):
+    __tablename__ = "budget_recurrences"
+    __table_args__ = (
+        Index("ix_budget_recurrences_target_start", "target_id", "starts_on"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    target_id = Column(Integer, ForeignKey("finance_targets.id", ondelete="CASCADE"), nullable=False)
+    article_id = Column(Integer, ForeignKey("finance_articles.id", ondelete="RESTRICT"), nullable=False)
+    title = Column(String(120), nullable=False)
+    starts_on = Column(Date, nullable=False)
+    ends_before = Column(Date, nullable=True)
+    amount = Column(Numeric(14, 2), nullable=False)
+
+    article = relationship("FinanceArticle")
+
+
 class BudgetCommitment(Base):
     __tablename__ = "budget_commitments"
     __table_args__ = (
         UniqueConstraint("transaction_id", name="uq_budget_commitments_transaction"),
+        UniqueConstraint("recurrence_id", "due_date", name="uq_budget_commitments_occurrence"),
         Index("ix_budget_commitments_target_due", "target_id", "due_date"),
     )
 
@@ -1374,8 +1392,12 @@ class BudgetCommitment(Base):
     amount = Column(Numeric(14, 2), nullable=False)
     transaction_id = Column(Integer, ForeignKey("finance_transactions.id", ondelete="SET NULL"), nullable=True)
 
+    recurrence_id = Column(Integer, ForeignKey("budget_recurrences.id", ondelete="RESTRICT"), nullable=True)
+    skipped = Column(Boolean, nullable=False, default=False, server_default="false")
+
     article = relationship("FinanceArticle")
     transaction = relationship("FinanceTransaction")
+    recurrence = relationship("BudgetRecurrence")
 
 
 class MetricDefinition(Base):

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, BigInteger, String, Boolean, DateTime, Date, Time, ForeignKey, Text, Float, Numeric, Enum as SQLEnum, JSON, UniqueConstraint, LargeBinary
+from sqlalchemy import Column, Integer, BigInteger, String, Boolean, DateTime, Date, Time, ForeignKey, Text, Float, Numeric, Index, Enum as SQLEnum, JSON, UniqueConstraint, LargeBinary
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -1357,6 +1357,25 @@ class BudgetEntry(Base):
 
     target = relationship("FinanceTarget", foreign_keys=[target_id])
     article = relationship("FinanceArticle", foreign_keys=[article_id])
+
+
+class BudgetCommitment(Base):
+    __tablename__ = "budget_commitments"
+    __table_args__ = (
+        UniqueConstraint("transaction_id", name="uq_budget_commitments_transaction"),
+        Index("ix_budget_commitments_target_due", "target_id", "due_date"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    target_id = Column(Integer, ForeignKey("finance_targets.id", ondelete="CASCADE"), nullable=False)
+    article_id = Column(Integer, ForeignKey("finance_articles.id", ondelete="RESTRICT"), nullable=False)
+    title = Column(String(120), nullable=False)
+    due_date = Column(Date, nullable=False)
+    amount = Column(Numeric(14, 2), nullable=False)
+    transaction_id = Column(Integer, ForeignKey("finance_transactions.id", ondelete="SET NULL"), nullable=True)
+
+    article = relationship("FinanceArticle")
+    transaction = relationship("FinanceTransaction")
 
 
 class MetricDefinition(Base):

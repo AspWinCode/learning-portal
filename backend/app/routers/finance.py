@@ -110,6 +110,7 @@ from app.dependencies import require_finance_manage as dep_require_finance_manag
 from app.student_display import get_student_display_name
 
 from app.routers.action_log import log_action
+from app.routers.budget_commitments import router as budget_commitments_router
 
 
 router = APIRouter()
@@ -993,6 +994,8 @@ async def save_budget_entries(
     log_action(db, current_user.id, "save", "finance_budget_entry", None, {"target_id": payload.target_id, "period": payload.period, "entries_count": len(payload.entries)})
     return await list_budget_entries(payload.target_id, payload.period, db, current_user)
 
+
+router.include_router(budget_commitments_router)
 
 @router.get("/metrics", response_model=List[MetricDefinitionResponse])
 async def list_metrics(

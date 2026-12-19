@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -291,6 +292,40 @@ class BudgetEntryResponse(BaseModel):
     amount_plan: float
     amount_fact: float = 0.0  # фактические транзакции за период
     has_plan: bool = True  # False for a virtual row with actuals but no saved plan
+
+
+class BudgetCommitmentData(BaseModel):
+    article_id: int = Field(gt=0)
+    title: str = Field(min_length=1, max_length=120, pattern=r"\S")
+    due_date: date
+    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
+
+
+class BudgetCommitmentCreate(BudgetCommitmentData):
+    target_id: int = Field(gt=0)
+
+
+class BudgetCommitmentLink(BaseModel):
+    transaction_id: Optional[int] = Field(..., gt=0)
+
+
+class BudgetCommitmentResponse(BaseModel):
+    id: int
+    target_id: int
+    article_id: int
+    article_name: str
+    title: str
+    due_date: date
+    amount: float
+    transaction_id: Optional[int] = None
+    status: Literal["pending", "paid", "review"]
+
+
+class BudgetCommitmentCandidate(BaseModel):
+    id: int
+    occurred_on: date
+    description: str
+    amount: float
 
 
 class MetricDefinitionCreate(BaseModel):

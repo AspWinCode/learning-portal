@@ -4,6 +4,7 @@ import {
   TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import { financeApi } from '../services/api';
+import FinanceBudgetCommitments from './FinanceBudgetCommitments';
 import type { BudgetEntry, FinanceArticleTreeItem } from '../types';
 import { extractApiError } from '../utils/extractApiError';
 
@@ -195,8 +196,13 @@ export default function FinanceMonthlyBudget({ active, canEdit, projects, projec
             {moneyCard('Расходы без плана', rub(unplanned / 100))}
           </Stack>
           <Typography variant="caption" color="text.secondary">
-            Остаток = план расходов минус факт по всем статьям проекта. Это не остаток на счёте; будущие платежи и операции без статьи здесь не учтены.
+            Остаток = план расходов минус факт по всем статьям проекта. Это не остаток на счёте; предстоящие расходы показаны отдельно, операции без статьи не учтены.
           </Typography>
+          {projectId && <FinanceBudgetCommitments
+            key={key} projectId={projectId} month={month} canEdit={canEdit}
+            articles={expenses.map(({ article }) => article).filter((article) => article.is_active)}
+            remainingCents={hasLimit ? left : null} isDraft={changed.length > 0}
+          />}
           {incomes.length > 0 && <Typography variant="body2">
             Поступления: факт {rub(sum(incomes, 'fact') / 100)}
             {' · '}{incomes.some((row) => row.plan !== null) ? `план ${rub(sum(incomes, 'plan') / 100)}` : 'план не задан'}

@@ -343,7 +343,7 @@ def schedule(p: ProfileInput):
             ]:
                 add(
                     f"ausn-{code}-{m}",
-                    date(yy, mm, day),
+                    workday(date(yy, mm, day)) if code == "pay" else date(yy, mm, day),
                     f"АУСН · {title} за {m:02}.{y}",
                     kind,
                     "fns",
@@ -351,7 +351,7 @@ def schedule(p: ProfileInput):
                 )
             add(
                 f"accident-{m}",
-                date(yy, mm, 15),
+                workday(date(yy, mm, 15)),
                 f"Травматизм · {m:02}.{y}",
                 "payment",
                 "sfr",

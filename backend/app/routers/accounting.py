@@ -55,8 +55,17 @@ def dashboard(response: Response, db: Session = Depends(get_db), user: User = De
     from app.services.book_bank import overview, feed_for
     from app.services import books
 
+    from app.services import ausn_transition, regimes
+
+    pilot = {}
     feeds = {}
     for p in profiles:
+        pilot[p.id] = dict(approved=ausn_transition.approved(db, p))
+        if p.settings["regime"] == "ausn" and p.year in (2026, 2027):
+            entries = books.entries(db, p)
+            options = regimes.Options(version=max((e.id for e in entries), default=0), quarter=1)
+            calc = regimes.calculate(p, entries, options)
+            pilot[p.id].update(periods=calc["periods"], injury=2959 if p.year == 2026 else 3160)
         if feed_for(db, p):
             rows = books.entries(db, p)
             sources = books.sources(db, p)
@@ -82,6 +91,7 @@ def dashboard(response: Response, db: Session = Depends(get_db), user: User = De
         )
     return dict(
         today=today(),
+        pilot=pilot,
         profiles=[
             {**p.settings, "feed": feeds.get(p.id), "id": p.id, "revision": p.revision, "last_check": p.last_check}
             for p in profiles
@@ -89,6 +99,7 @@ def dashboard(response: Response, db: Session = Depends(get_db), user: User = De
         tasks=[
             dict(
                 id=t.id,
+                code=t.code,
                 profile_id=t.profile_id,
                 title=t.title,
                 reason=t.reason,
@@ -133,6 +144,19 @@ def save_profile(
         db.add(p)
     else:
         p = profile_for(db, user, profile_id, True)
+        from app.services.ausn_transition import approved
+
+        if data.regime == "ausn" and p.settings["regime"] != "ausn" and p.settings.get("plan") == "ausn":
+            raise HTTPException(
+                409, "Сохраните старый период УСН. Для перехода используйте отдельный профиль нового года."
+            )
+        if approved(db, p) and (
+            data.plan != "ausn"
+            or not data.plan_sent
+            or data.plan_date != date(2027, 1, 1)
+            or p.settings["regime"] != data.regime
+        ):
+            raise HTTPException(409, "Сначала отмените автопереход. Завершённые периоды не меняются.")
         if p.revision != data.revision:
             raise HTTPException(409, "Профиль изменён. Обновите страницу.")
         if (p.inn, p.year, p.settings["entity"], p.settings["start"]) != (
@@ -210,6 +234,8 @@ def record_event(
     user: User = Depends(owner),
 ):
     note = note.strip()
+    if note.startswith("Подтверждено владельцем по данным ФНС · АУСН"):
+        raise HTTPException(422, "Для автоперехода используйте панель владельца")
     if state in ("confirmed", "excluded", "rejected") and not note:
         raise HTTPException(422, "Укажите подтверждение или причину")
     content = file.file.read(5 * 1024 * 1024 + 1) if file else None
@@ -298,3 +324,47 @@ def turnover(profile_id: int, db: Session = Depends(get_db), user: User = Depend
         .all()
     )
     return [{"account_id": a, "direction": d, "count": n, "amount": round(total, 2)} for a, d, n, total in rows]
+
+
+class Changeover(BaseModel):
+    revision: int
+    confirmed: bool
+    start: date
+
+
+@router.post("/profiles/{pid}/ausn-transition")
+def transition(pid: int, data: Changeover, db: Session = Depends(get_db), user: User = Depends(owner)):
+    from app.services import ausn_transition as change
+
+    p = profile_for(db, user, pid, True)
+    if not change.eligible(p) or data.start != date(p.year + 1, 1, 1):
+        raise HTTPException(422, "Автопереход доступен с начала следующего года для ООО на УСН")
+    if (
+        p.revision != data.revision
+        or db.query(AccountingProfile.id).filter_by(owner_id=user.id, inn=p.inn, year=data.start.year).first()
+    ):
+        raise HTTPException(409, "Обновите данные. Существующий профиль нового года не перезаписывается.")
+    if data.confirmed and p.settings.get("plan_date") != data.start.isoformat():
+        raise HTTPException(409, "Сначала сохраните плановую дату")
+    t = db.query(AccountingTask).filter_by(profile_id=p.id, code="plan", active=True).with_for_update().one_or_none()
+    if not t:
+        raise HTTPException(409, "Проверьте план перехода в профиле")
+    p.settings = dict(
+        p.settings, plan_date=data.start.isoformat(), plan_sent=data.confirmed or p.settings.get("plan_sent", False)
+    )
+    p.revision += 1
+    t.state = "confirmed" if data.confirmed else "open"
+    t.revision += 1
+    t.title = "Переход на АУСН 8% · " + data.start.isoformat()
+    t.reason = "Проверьте право на режим, подачу уведомления и дату в кабинете ФНС. УСН за прошлый год сохраняется."
+    db.add(
+        AccountingEvent(
+            task_id=t.id,
+            state=t.state,
+            note=change.note(data.start) if data.confirmed else f"План АУСН 8% с {data.start}. Автопереход выключен.",
+        )
+    )
+    db.flush()
+    new = change.activate(db, p, today())
+    db.commit()
+    return dict(id=new.id if new else None)

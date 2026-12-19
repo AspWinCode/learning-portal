@@ -26,6 +26,7 @@ import Layout from '../components/Layout';
 import { financeApi } from '../services/api';
 import { api } from '../services/api/client';
 import { nextProfile, ProfileForm, TaskDetails, TaskForm } from './accounting/Forms';
+import { Autopilot } from './accounting/Autopilot';
 import { Books } from './accounting/Books';
 import { Money } from './accounting/Money';
 import {
@@ -421,6 +422,19 @@ export default function TaxCalendarPage() {
                   </Button>
                 )}
               </Stack>
+              {tab === 0 && (
+                <Autopilot
+                  key={filter}
+                  data={data}
+                  selected={selected}
+                  open={setDetail}
+                  books={(p) => {
+                    setFilter(p.id!);
+                    navigate(6);
+                  }}
+                  refresh={load}
+                />
+              )}
               <Tabs
                 variant="scrollable"
                 scrollButtons="auto"
@@ -697,8 +711,9 @@ export default function TaxCalendarPage() {
                           ИНН {p.inn} · {regimes[p.regime]} · контроль с {dateLabel(p.start)}
                         </Typography>
                         <Typography variant="body2" color="text.secondary">
-                          Ответственный — {p.responsible || 'владелец'}. Счетов — {p.accounts.length + (p.feed ? 1 : 0)}.
-                          Проверка планировщика — {p.last_check ? dateLabel(p.last_check) : 'ожидается'}.
+                          Ответственный — {p.responsible || 'владелец'}. Счетов —{' '}
+                          {p.accounts.length + (p.feed ? 1 : 0)}. Проверка планировщика —{' '}
+                          {p.last_check ? dateLabel(p.last_check) : 'ожидается'}.
                         </Typography>
                         <Divider sx={{ my: 1.5 }} />
                         <Stack {...row}>

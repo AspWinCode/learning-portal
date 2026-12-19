@@ -811,3 +811,43 @@ def test_draft_readiness(portal, entity, code):
     draft = next(d for d in c.get("profiles/1/book").json()["drafts"] if tid == d["id"])
     assert draft["blocks"] and draft["values"]
     assert not c.get("profiles/1/book").json()["documents"]
+
+
+def test_owner_ausn_changeover(portal, monkeypatch):
+    from app.services import ausn_transition as change
+    from app.routers import accounting as route
+
+    c, user, session = portal
+    monkeypatch.setattr(route, "today", lambda: date(2026, 12, 19))
+    c.post("profiles", json=dict(ORG, plan="ausn", confirmed_regime=True)).raise_for_status()
+    path = "profiles/1/ausn-transition"
+    args = dict(start="2027-01-01", revision=1, confirmed=False)
+    assert c.post(path, json=dict(args, start="2026-12-01")).status_code == 422
+    c.post(path, json=args).raise_for_status()
+    assert c.post(path, json=args).status_code == 409
+    with session.begin() as db:
+        p = db.get(AccountingProfile, 1)
+        assert not change.activate(db, p, date(2027, 1, 1))
+        assert not change.approved(db, p)
+    args.update(revision=2, confirmed=True)
+    user.id = 2
+    assert c.post(path, json=args).status_code == 404
+    user.id = 1
+    assert c.post(path, json=args).json()["id"] is None
+    data = c.get("").json()
+    assert len(data["profiles"]) == 1 and data["pilot"]["1"]["approved"]
+    with session.begin() as db:
+        p = db.get(AccountingProfile, 1)
+        assert not change.activate(db, p, date(2026, 12, 31))
+        new = change.activate(db, p, date(2027, 1, 1))
+        assert new and new.settings["regime"] == "ausn" and new.settings["start"] == "2027-01-01"
+        assert not change.activate(db, p, date(2027, 1, 2))
+    data = c.get("").json()
+    assert len(data["profiles"]) == 2 and data["pilot"]["2"]["injury"] == 3160
+    assert len(data["pilot"]["2"]["periods"]) == 12
+    old = {t["code"] for t in data["tasks"] if t["profile_id"] == 1}
+    current = {t["code"] for t in data["tasks"] if t["profile_id"] == 2}
+    assert {"usn-report", "director", "usn-pay"} <= old
+    assert not {"usn-report", "director", "usn-pay"} & current
+    assert {"books", "accident-1", "accident-12", "ausn-pay-1", "ausn-bank-1"} <= current
+    assert c.post(path, json=dict(args, revision=3)).status_code == 409

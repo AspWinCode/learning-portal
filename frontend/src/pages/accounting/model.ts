@@ -47,6 +47,7 @@ export type Receipt = {
   file_type: string | null;
 };
 export type Task = {
+  code?: string;
   id: number;
   profile_id: number;
   title: string;
@@ -59,7 +60,12 @@ export type Task = {
   amount: number | null;
   events: Receipt[];
 };
-export type Dashboard = { today: string; profiles: Profile[]; tasks: Task[] };
+export type Dashboard = {
+  pilot?: Record<number, { approved: boolean; periods?: number[][]; injury?: number }>;
+  today: string;
+  profiles: Profile[];
+  tasks: Task[];
+};
 export type Account = { id: number; name: string; owner_scope: string };
 export type Turnover = { account_id: number; direction: string; amount: number; count: number };
 

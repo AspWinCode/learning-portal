@@ -217,6 +217,9 @@ def sync_all():
     from app.database import SessionLocal
     from sqlalchemy.orm import aliased
 
+    from app.services.ausn_transition import run
+
+    run(SessionLocal, today())
     # Carry the previous owner's authorization forward only for the same
     # legal entity, exact bank account and year-specific profile.
     prior = aliased(AccountingProfile)

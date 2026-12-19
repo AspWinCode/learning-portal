@@ -4,6 +4,7 @@ import csv
 import hashlib
 import logging
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from io import StringIO, BytesIO
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
@@ -89,12 +90,15 @@ from app.schemas.finance import (
     UnitEconomicsRetention,
     UnitEconomicsCohortRow,
     FinanceTargetResponse,
+    FinanceReviewConfirmation,
+    FinanceReviewSuggestion,
     FinanceTransactionApplyStudentRequest,
     FinanceTransactionApplySplitRequest,
     FinanceTransactionUpdate,
     StudentAccountResponse,
 )
 from app.services.finance_metric_engine import compute_metric_formula
+from app.services.finance_review import review_bank_record, review_suggestion
 from app.services.finance_templates import get_template
 from app.services.payment_warnings import payment_warnings
 from app.services.finance_ledger import apply_recognition_rules, find_cross_source_ledger_duplicate, journal_page
@@ -3191,6 +3195,56 @@ async def list_finance_transactions(
         )
 
     return rows
+
+
+def _review_row(db: Session, transaction_id: int, *, lock: bool = False) -> FinanceTransaction:
+    query = db.query(FinanceTransaction).filter(FinanceTransaction.id == transaction_id).populate_existing()
+    tx = (query.with_for_update() if lock else query).first()
+    if tx is None:
+        raise HTTPException(status_code=404, detail="Операция не найдена")
+    return tx
+
+
+@router.get("/transactions/{transaction_id}/review-suggestion", response_model=FinanceReviewSuggestion)
+async def get_finance_review_suggestion(
+    transaction_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(auth.get_current_active_user),
+) -> FinanceReviewSuggestion:
+    _require_finance_manage(current_user)
+    tx = _review_row(db, transaction_id)
+    return review_suggestion(db, tx, review_bank_record(db, tx))
+
+
+@router.post("/transactions/{transaction_id}/confirm-review-suggestion", response_model=FinanceLedgerBankRow)
+async def confirm_finance_review_suggestion(
+    transaction_id: int,
+    payload: FinanceReviewConfirmation,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(auth.get_current_active_user),
+) -> FinanceLedgerBankRow:
+    _require_finance_manage(current_user)
+    # Lock the bank record first (the canonical identity), then its journal row.
+    original = _review_row(db, transaction_id)
+    bank = review_bank_record(db, original, lock=True)
+    tx = _review_row(db, transaction_id, lock=True)
+    ledger_amount = Decimal(str(tx.amount or 0))
+    if (bank is None or tx.bank_operation_id != bank.operation_id or not ledger_amount.is_finite()
+            or abs(ledger_amount - Decimal(str(payload.amount))) >= Decimal("0.005")):
+        raise HTTPException(status_code=409, detail="Операция изменилась. Обновите подсказку.")
+    suggestion = review_suggestion(db, tx, bank)
+    choice = suggestion.student if payload.kind == "student" else suggestion.article
+    if suggestion.kind != payload.kind or choice is None or choice.id != payload.id:
+        raise HTTPException(status_code=409, detail="Подсказка больше не подходит. Проверьте операцию заново.")
+    if payload.kind == "student":
+        # Serialize review confirmations for the same student, including first account creation.
+        db.query(Student.id).filter(Student.id == choice.id).with_for_update().first()
+        return await apply_finance_transaction_to_student(
+            transaction_id, FinanceTransactionApplyStudentRequest(student_id=choice.id), db, current_user,
+        )
+    return await update_finance_transaction(
+        transaction_id, FinanceTransactionUpdate(article_id=choice.id), db, current_user,
+    )
 
 
 @router.patch("/transactions/{transaction_id}", response_model=FinanceLedgerBankRow)

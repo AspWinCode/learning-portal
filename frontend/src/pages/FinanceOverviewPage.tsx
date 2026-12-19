@@ -57,6 +57,7 @@ import {
 } from '@mui/icons-material';
 import Layout from '../components/Layout';
 import FinanceCommandCenter from '../components/FinanceCommandCenter';
+import FinanceJournalReview, { reviewKind } from '../components/FinanceJournalReview';
 import { useAuth } from '../contexts/AuthContext';
 import { hasPermission } from '../utils/permissions';
 import { financeApi, studentsApi } from '../services/api';
@@ -247,6 +248,7 @@ const FinanceOverviewPageContent: React.FC = () => {
   const [journalTo, setJournalTo] = useState(today());
   const [journalTargetFilter, setJournalTargetFilter] = useState<'all' | 'unassigned' | number>('all');
   const [journalFiltersOpen, setJournalFiltersOpen] = useState(false);
+  const [journalReviewOpen, setJournalReviewOpen] = useState(false);
   const journalRequest = useRef(0);
   const [journalDirectionFilter, setJournalDirectionFilter] = useState<'all' | 'income' | 'expense' | 'transfer'>('all');
   const [journalAccountFilter, setJournalAccountFilter] = useState<'all' | number>('all');
@@ -987,6 +989,35 @@ const FinanceOverviewPageContent: React.FC = () => {
     needsAssignmentOnly ? scopedJournalRows.filter(needsAssignment) : scopedJournalRows,
   [needsAssignmentOnly, scopedJournalRows]);
 
+  const isAcademyPaymentInReview = useCallback((row: FinanceLedgerBankRow) => {
+    const account = accounts.find((item) => item.id === row.account_id);
+    if (account?.owner_scope === 'personal') return false;
+    if (row.target_id != null) {
+      return (row.target_code || targets.find((target) => target.id === row.target_id)?.code) === 'academy';
+    }
+    return (row.account_code || account?.code) === 'tochka_ip';
+  }, [accounts, targets]);
+  const reviewRows = useMemo(() =>
+    displayedJournalRows.filter((row) => reviewKind(row, isAcademyPaymentInReview(row)) !== null),
+  [displayedJournalRows, isAcademyPaymentInReview]);
+  const reviewProjectName = typeof journalTargetFilter === 'number'
+    ? targets.find((target) => target.id === journalTargetFilter)?.name || 'Выбранный проект'
+    : journalTargetFilter === 'unassigned' ? 'Без проекта' : 'Все проекты';
+  const reviewScope = [
+    reviewProjectName,
+    `${journalFrom || '…'} — ${journalTo || '…'}`,
+    ...(journalAccountFilter === 'all' ? [] : [accounts.find((account) => account.id === journalAccountFilter)?.name || 'Выбранный счёт']),
+    ...(journalDirectionFilter === 'all' ? [] : [directionLabel(journalDirectionFilter)]),
+    ...(unclassifiedOnly ? ['Только неразобранные'] : []),
+    ...(needsAssignmentOnly ? ['Только требующие зачисления'] : []),
+  ].join(' · ');
+  const afterReviewConfirmation = (updated: FinanceLedgerBankRow, kind: 'student' | 'article') => {
+    setJournalRows((rows) => rows.map((row) => row.id === updated.id ? { ...row, ...updated } : row));
+    setMessage(kind === 'student' ? 'Платёж зачислен' : 'Статья подтверждена');
+    void loadJournal();
+    if (selectedTargetId) void loadModelData(selectedTargetId);
+  };
+
   const journalTotals = useMemo(() => {
     let income = 0, expense = 0;
     for (const row of displayedJournalRows) {
@@ -1706,6 +1737,16 @@ const FinanceOverviewPageContent: React.FC = () => {
                 <Button variant="outlined" onClick={() => openManualOperation('transfer')}>Перевод</Button>
               </Stack>
             )}
+            <Button
+              variant={journalReviewOpen ? 'contained' : 'outlined'}
+              onClick={() => {
+                setJournalReviewOpen((open) => !open);
+                setSelectedRowIds(new Set());
+              }}
+              aria-pressed={journalReviewOpen}
+            >
+              {journalReviewOpen ? 'Вернуться в журнал' : 'Разобрать платежи'}
+            </Button>
             {isJournalMobile && (
               <Button size="small" onClick={() => setJournalFiltersOpen((open) => !open)}
                 aria-expanded={journalFiltersOpen} aria-controls="journal-filter-panel">
@@ -1798,7 +1839,7 @@ const FinanceOverviewPageContent: React.FC = () => {
           {!journalLoading && journalRows.length >= JOURNAL_LIMIT && (
             <Alert severity="warning">Итог включает только загруженные операции. Сузьте период для полной сверки.</Alert>
           )}
-          {!journalLoading && (
+          {!journalLoading && !journalReviewOpen && (
             <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap aria-label="Итого за период">
               <Typography variant="caption" color="text.secondary">
                 {displayedJournalRows.length} оп. · {journalFrom || '…'} — {journalTo || '…'}
@@ -1815,6 +1856,22 @@ const FinanceOverviewPageContent: React.FC = () => {
         </Stack>
       </Paper>
 
+      {journalReviewOpen ? (
+        <FinanceJournalReview
+          key={reviewScope}
+          rows={reviewRows}
+          loading={journalLoading}
+          canManage={canManageFinance}
+          scope={reviewScope}
+          isAcademyPayment={isAcademyPaymentInReview}
+          onAssign={openAssignDialog}
+          onSplit={openSplitDialog}
+          onEdit={openEditTransaction}
+          onConfirmed={afterReviewConfirmation}
+          renderDuplicate={(row) => <PaymentWarning row={row} />}
+        />
+      ) : (
+        <>
       {unassignedCount > 0 && !needsAssignmentOnly && (
         <Alert
           severity="warning"
@@ -2243,6 +2300,8 @@ const FinanceOverviewPageContent: React.FC = () => {
         </Table>
         </TableContainer>
       </Paper>
+      )}
+        </>
       )}
     </Stack>
   );

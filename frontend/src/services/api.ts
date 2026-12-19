@@ -48,6 +48,7 @@ import {
   StudentCard,
   AbsenceFollowUp,
   FinanceLedgerBankRow,
+  FinanceReviewSuggestion,
   FinanceLedgerTransactionRow,
   FinanceAccountBalance,
   FinancePnlRow,
@@ -1067,6 +1068,16 @@ export const financeApi = {
       },
       paramsSerializer: { indexes: null },
     });
+    return response.data;
+  },
+  getReviewSuggestion: async (id: number, signal?: AbortSignal): Promise<FinanceReviewSuggestion> => {
+    const response = await api.get(`/api/finance/transactions/${id}/review-suggestion`, { signal });
+    return response.data;
+  },
+  confirmReviewSuggestion: async (
+    transactionId: number, payload: { kind: 'student' | 'article'; id: number; amount: number },
+  ): Promise<FinanceLedgerBankRow> => {
+    const response = await api.post(`/api/finance/transactions/${transactionId}/confirm-review-suggestion`, payload);
     return response.data;
   },
   importJournalFile: async (

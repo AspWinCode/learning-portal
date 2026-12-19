@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.students import StudentAccountResponse as StudentAccountResponse  # noqa: F401
@@ -58,6 +58,24 @@ class BankTransactionApplyRequest(BaseModel):
 
 class FinanceTransactionApplyStudentRequest(BaseModel):
     student_id: int
+
+
+class FinanceReviewChoice(BaseModel):
+    id: int
+    name: str
+
+
+class FinanceReviewSuggestion(BaseModel):
+    kind: Literal["student", "article", "ambiguous", "none"]
+    reason: str
+    student: FinanceReviewChoice | None = None
+    article: FinanceReviewChoice | None = None
+
+
+class FinanceReviewConfirmation(BaseModel):
+    kind: Literal["student", "article"]
+    id: int = Field(gt=0)
+    amount: float = Field(allow_inf_nan=False)
 
 
 class FinanceTransactionSplitItem(BaseModel):

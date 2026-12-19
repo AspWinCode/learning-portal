@@ -85,6 +85,7 @@ def _make_operation_dedup_hash(bank_source: str, operation_id: str) -> str:
 
 
 _BANK_LEDGER_SOURCES = ("tochka", "import_xlsx", "import_xlsx_v2", "import_csv")
+_CANONICAL_BANK_LEDGER_SOURCES = ("tochka", "import_xlsx")
 
 
 def find_cross_source_ledger_duplicate(
@@ -237,28 +238,41 @@ def ensure_finance_transaction_for_bank_transaction(
     else:
         identity_conditions = [FinanceTransaction.dedup_hash == dedup_hash]
 
-    existing = None
-    for pending in getattr(db, "new", ()):
-        if not isinstance(pending, FinanceTransaction):
-            continue
-        if pending.bank_source != bank_source:
-            continue
-        if operation_id and pending.bank_operation_id == operation_id:
-            existing = pending
-            break
-        if not operation_id and pending.dedup_hash == dedup_hash:
-            existing = pending
-            break
+    # The bank import has already resolved its canonical BankTransaction. Its
+    # globally unique operation_id identifies the same operation across these
+    # two writers; direct ledger CSV/XLSX imports do not share that contract.
+    canonical = bool(operation_id and bank_source in _CANONICAL_BANK_LEDGER_SOURCES)
+    if canonical and isinstance(bank_tx, BankTransaction) and bank_tx.id is not None:
+        # Serialize first writes for the same canonical row. A source-scoped
+        # UNIQUE constraint alone cannot stop two concurrent writers using
+        # different source labels.
+        db.query(BankTransaction.id).filter(BankTransaction.id == bank_tx.id).with_for_update().first()
 
+    sources = _CANONICAL_BANK_LEDGER_SOURCES if canonical else (bank_source,)
+    candidates = [
+        pending for pending in getattr(db, "new", ())
+        if isinstance(pending, FinanceTransaction)
+        and pending.bank_source in sources
+        and (
+            pending.bank_operation_id == operation_id if operation_id
+            else pending.dedup_hash == dedup_hash
+        )
+    ]
+    existing = next((row for row in candidates if row.bank_source == bank_source), None)
     if existing is None:
+        # Prefer an exact-source historical row if there were already two
+        # rows. No cleanup or reconciliation of old duplicates happens here.
         existing = (
             db.query(FinanceTransaction)
             .filter(
-                FinanceTransaction.bank_source == bank_source,
+                FinanceTransaction.bank_source.in_(sources),
                 or_(*identity_conditions),
             )
+            .order_by((FinanceTransaction.bank_source == bank_source).desc(), FinanceTransaction.id.asc())
             .first()
         )
+    if existing is None and candidates:
+        existing = candidates[0]
 
     bank_status = (bank_tx.status or "").lower()
     is_expense = amount < 0 or bank_status == BankTransactionStatus.EXPENSE.value
@@ -276,25 +290,26 @@ def ensure_finance_transaction_for_bank_transaction(
         tx_status = FinanceTransactionStatus.NEW
 
     if existing:
-        # Обновляем базовые поля, не трогая классификацию (target/article/status), если они уже заданы вручную.
-        existing.amount = amount
-        existing.direction = direction
+        cross_source = canonical and existing.bank_source in sources and existing.bank_source != bank_source
+        # Do not replace finalized journal fields or a known student when
+        # another feed supplies less information, and keep source provenance.
+        if not cross_source and existing.status != FinanceTransactionStatus.APPLIED:
+            existing.amount = amount
+            existing.direction = direction
         incoming_name = (bank_tx.payer_name or "").strip() or None
         incoming_phone = (bank_tx.payer_phone or "").strip() or None
-        # Не затираем реальное ФИО заглушкой банка при повторной синхронизации
         if not (existing.counterparty_name and not _is_generic_counterparty(existing.counterparty_name) and _is_generic_counterparty(incoming_name)):
             existing.counterparty_name = incoming_name
         if incoming_phone or not existing.counterparty_phone:
             existing.counterparty_phone = incoming_phone
-        existing.bank_source = bank_source
         if operation_id and not existing.bank_operation_id:
             existing.bank_operation_id = operation_id
-        existing.dedup_hash = dedup_hash
-        existing.student_id = bank_tx.student_id
-        # Статус обновляем только из "new" → более конкретного; ручную классификацию не перезатираем.
+        if not cross_source:
+            existing.dedup_hash = dedup_hash
+        if bank_tx.student_id and not existing.student_id:
+            existing.student_id = bank_tx.student_id
         if existing.status == FinanceTransactionStatus.NEW and tx_status != FinanceTransactionStatus.NEW:
             existing.status = tx_status
-        # если транзакция всё ещё new и нет target/article — можно попробовать применить правила
         apply_recognition_rules(db, existing)
         return existing
 

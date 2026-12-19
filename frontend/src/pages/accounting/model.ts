@@ -264,7 +264,7 @@ export function guideFor(task: Task, p: Profile): Guide {
     return { ...guides.stat, url: 'https://websbor.rosstat.gov.ru/online/', action: 'Кабинет респондента' };
   return guides[key] || guides.internal;
 }
-function download(blob: Blob, name: string) {
+export function download(blob: Blob, name: string) {
   const href = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = href;

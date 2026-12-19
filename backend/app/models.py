@@ -5276,3 +5276,42 @@ class AccountingEvent(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     file_type = Column(String(4))
     content = Column(LargeBinary)
+
+
+class BookVoucher(Base):
+    """Append-only source documents. Money in lines is integer kopecks."""
+    __tablename__ = "book_vouchers"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "request_key", name="uq_book_request"),
+        UniqueConstraint("reverses_id", name="uq_book_reversal"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    profile_id = Column(Integer, ForeignKey("accounting_profiles.id"), nullable=False, index=True)
+    author_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    request_key = Column(String(72), nullable=False)
+    kind = Column(String(16), nullable=False)
+    day = Column(Date, nullable=False)
+    number = Column(String(120), nullable=False)
+    memo = Column(Text, nullable=False)
+    party = Column(String(200), nullable=False)
+    project = Column(String(180), nullable=False)
+    lines = Column(JSON, nullable=False)
+    source = Column(JSON)
+    reverses_id = Column(Integer, ForeignKey("book_vouchers.id"))
+    attached_type = Column(String(4))
+    attachment = Column(LargeBinary)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class BookPackage(Base):
+    """An immutable preparation snapshot, never proof of submission."""
+    __tablename__ = "book_packages"
+    __table_args__ = (UniqueConstraint("task_id", "digest", name="uq_book_package"),)
+
+    id = Column(Integer, primary_key=True)
+    task_id = Column(Integer, ForeignKey("accounting_tasks.id"), nullable=False, index=True)
+    author_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    digest = Column(String(64), nullable=False)
+    workbook = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

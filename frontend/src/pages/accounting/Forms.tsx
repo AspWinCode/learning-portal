@@ -35,6 +35,8 @@ import {
   emptyProfile,
 } from './model';
 
+import { Packages } from './Packages';
+
 const grid = { display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 };
 const options = (values: Record<string, string>) =>
   Object.entries(values).map(([v, n]) => (
@@ -467,6 +469,7 @@ export function TaskDetails({
         {g.proof} LMS не отправляет документы. Проверьте доступность формы, полномочия и средства подписи без
         доплат.
       </Typography>
+      {['report', 'request'].includes(t.kind) && <Packages task={t} />}
       <Divider>Результат</Divider>
       {t.kind === 'payment' && (
         <TextField

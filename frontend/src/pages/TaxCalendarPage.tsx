@@ -26,6 +26,7 @@ import Layout from '../components/Layout';
 import { financeApi } from '../services/api';
 import { api } from '../services/api/client';
 import { nextProfile, ProfileForm, TaskDetails, TaskForm } from './accounting/Forms';
+import { Books } from './accounting/Books';
 import { Money } from './accounting/Money';
 import {
   Account,
@@ -47,7 +48,15 @@ import {
   states,
 } from './accounting/model';
 
-const tabs = ['Сегодня', 'Календарь', 'Отчёты и требования', 'Деньги и сверка', 'Документы', 'Настройки'];
+const tabs = [
+  'Сегодня',
+  'Календарь',
+  'Отчёты и требования',
+  'Деньги и сверка',
+  'Документы',
+  'Настройки',
+  'Учёт',
+];
 const row = { direction: 'row' as const, alignItems: 'center', flexWrap: 'wrap' as const, gap: 1 };
 const panel = { p: { xs: 2, sm: 2.5 }, borderRadius: 3 };
 const legacy = () => {
@@ -420,10 +429,19 @@ export default function TaxCalendarPage() {
                 onChange={(_, v) => navigate(v)}
                 sx={{ borderBottom: 1, borderColor: 'divider', minWidth: 0 }}
               >
-                {tabs.map((n) => (
-                  <Tab key={n} label={n} />
+                {[0, 6, 1, 2, 3, 4, 5].map((n) => (
+                  <Tab key={n} value={n} label={tabs[n]} />
                 ))}
               </Tabs>
+              {tab === 6 &&
+                (selected ? (
+                  <Books key={selected.id} profile={selected} today={today} />
+                ) : (
+                  <Alert severity="info">
+                    Для ведения учёта выберите одного плательщика и год выше. Данные разных ИНН не
+                    объединяются.
+                  </Alert>
+                ))}
               {tab === 0 && (
                 <>
                   <Box

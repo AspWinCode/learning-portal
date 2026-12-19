@@ -7,6 +7,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from app.background_tasks import (
     task_absence_link_tasks,
     task_accounting_reminders,
+    task_accounting_packages,
     task_academy_proactivity_scan,
     task_academy_scheduled_content,
     task_capture_monthly_snapshots,
@@ -48,6 +49,7 @@ def _enqueue_fast_cycle_jobs() -> None:
 
 def main() -> None:
     scheduler = BlockingScheduler()
+    scheduler.add_job(lambda: task_accounting_packages.send(), "cron", hour="1,7,13,19", minute=5, timezone="UTC", id="accounting_packages", max_instances=1)
     scheduler.add_job(lambda: task_accounting_reminders.send(), "cron", minute="*/15", id="accounting_reminders", max_instances=1)
     scheduler.add_job(lambda: task_tochka_auto_import.send(), "interval", minutes=1, id="tochka_auto_import", max_instances=1)
     scheduler.add_job(lambda: task_payment_overdue_tasks.send(), "interval", days=1, id="payment_overdue_tasks", max_instances=1)

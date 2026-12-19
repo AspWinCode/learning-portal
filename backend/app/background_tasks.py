@@ -111,6 +111,13 @@ def task_owner_workspace_notification_web_push_dispatch() -> None:
 
 
 @dramatiq.actor(queue_name="periodic")
+def task_accounting_packages() -> None:
+    from app.services.book_reports import daily_packages
+
+    daily_packages()
+
+
+@dramatiq.actor(queue_name="periodic")
 def task_accounting_reminders() -> None:
     from app.services.accounting import run_accounting_reminders
 

@@ -15,6 +15,7 @@ from app import auth
 from app.database import get_db
 from app.models import (
     AccountingEvent,
+    BookVoucher,
     AccountingProfile,
     AccountingTask,
     FinanceAccount,
@@ -117,6 +118,21 @@ def save_profile(
             data.start.isoformat(),
         ):
             raise HTTPException(422, "Для другого периода или плательщика создайте новый профиль")
+        if (p.settings["regime"] != data.regime or set(p.settings["accounts"]) != set(data.accounts)
+                or p.settings["patents"] != data.model_dump(mode="json")["patents"]):
+            from app.services.books import active
+
+            docs = db.query(BookVoucher).options(defer(BookVoucher.attachment)).filter_by(profile_id=p.id).all()
+            current = active(docs)
+            if current and p.settings["regime"] != data.regime:
+                raise HTTPException(409, "Смена режима затронет проведённые документы. Сначала сверьте и сторнируйте их.")
+            if any(r.source and r.source["account"] not in data.accounts for r in current):
+                raise HTTPException(409, "У счёта уже есть связанные документы.")
+            if any(r.kind=="close" for r in current) and set(p.settings["accounts"]) != set(data.accounts):
+                raise HTTPException(409, "Состав счетов за закрытый период менять нельзя.")
+            if any(leg["patent"] and not any(x.number==leg["patent"] and x.start<=r.day<=x.end for x in data.patents)
+                    for r in current for leg in r.lines):
+                raise HTTPException(409, "Изменение патента затронет налоговый регистр.")
         p.revision += 1
         p.last_check = None
     p.settings = data.model_dump(mode="json", exclude={"revision"})

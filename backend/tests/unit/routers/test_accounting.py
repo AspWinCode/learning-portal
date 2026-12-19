@@ -57,7 +57,19 @@ def test_ano_and_unconfirmed_inputs():
 @pytest.fixture
 def portal(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path.as_posix()}/accounting.db")
-    for model in (AccountingProfile, AccountingTask, AccountingEvent, FinanceAccount):
+    from app.models import BookVoucher, BookPackage, FinanceTransaction, BankTransaction
+    from app.routers.books import router as books_router
+
+    for model in (
+        AccountingProfile,
+        AccountingTask,
+        AccountingEvent,
+        FinanceAccount,
+        BookVoucher,
+        BookPackage,
+        FinanceTransaction,
+        BankTransaction,
+    ):
         model.__table__.create(engine)
     session = sessionmaker(bind=engine)
     app = FastAPI()
@@ -70,6 +82,7 @@ def portal(tmp_path):
     app.dependency_overrides[get_db] = test_db
     app.dependency_overrides[auth.get_current_active_user] = lambda: user
     app.include_router(router, prefix="/accounting")
+    app.include_router(books_router, prefix="/accounting")
     with TestClient(app, base_url="http://testserver/accounting/") as client:
         yield client, user, session
     engine.dispose()
@@ -153,3 +166,162 @@ def test_profile_change_preserves_manual_work_and_history(portal):
         titles = [t["title"] for t in c.get("").json()["tasks"]]
         assert ("Декларация НДС за 1 квартал" in titles) == (status == "yes")
         assert titles.count("Договор") == 1
+
+
+def book_doc(n, dt="51", ct="90.01", amount="1000.27", tax="income", day="2026-01-02", **kwargs):
+    from uuid import uuid4
+
+    return dict(
+        key=str(uuid4()),
+        day=day,
+        number=str(n),
+        memo="Оплата услуг",
+        lines=[dict(debit=dt, credit=ct, amount=amount, tax=tax)],
+        **kwargs,
+    )
+
+
+def post_doc(c, doc, pid=1):
+    import json
+
+    return c.post(f"profiles/{pid}/book", data={"document": json.dumps(doc)})
+
+
+def act(c, action, target, pid=1):
+    from uuid import uuid4
+
+    v = c.get(f"profiles/{pid}/book").json()["version"]
+    return c.post(
+        f"profiles/{pid}/period",
+        json=dict(version=v, key=str(uuid4()), action=action, target=target, reason="Сверено по документам"),
+    )
+
+
+def test_double_entry_precision_and_lock(portal):
+    c, user, _ = portal
+    c.post("profiles", json=IP).raise_for_status()
+    doc = book_doc(1)
+    post_doc(c, doc).raise_for_status()
+    assert post_doc(c, doc).json()["id"] == 1
+    assert post_doc(c, book_doc(1)).status_code == 409
+    assert post_doc(c, book_doc(2, amount="0.001")).status_code == 422
+    assert post_doc(c, book_doc(2, ct="51")).status_code == 422
+    assert act(c, "close", 2).status_code == 409
+    act(c, "close", 1).raise_for_status()
+    r = c.get("profiles/1/book").json()
+    assert r["closed"] == 1 and r["result"] == 100027
+    assert sum(a[4] - a[5] for a in r["trial"]) == 0
+    assert next(a for a in r["trial"] if a[0] == "99")[-1] == 100027
+    assert post_doc(c, book_doc(2)).status_code == 409
+    assert act(c, "reverse", 1).status_code == 409
+    act(c, "reverse", 2).raise_for_status()
+    act(c, "reverse", 1).raise_for_status()
+    r = c.get("profiles/1/book").json()
+    assert r["result"] == 0 and r["closed"] == 0 and r["tax_summary"] == [["", 0, 0]]
+    assert act(c, "reverse", 1).status_code == 409
+    user.id = 2
+    assert c.get("profiles/1/book").status_code == 404
+
+
+def test_ano_funds_and_report_snapshot(portal):
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    c, user, session = portal
+    c.post("profiles", json=dict(ORG, entity="ano")).raise_for_status()
+    d = book_doc("=1+1", ct="86", tax="none")
+    assert post_doc(c, d).status_code == 422
+    d["project"] = "Грант"
+    post_doc(c, d).raise_for_status()
+    post_doc(c, book_doc(2, dt="86", ct="20", tax="none", amount="100", project="Грант")).raise_for_status()
+    assert c.get("profiles/1/book").json()["funds"] == [["Грант", 0, 100027, 10000, 90027]]
+    t = next(t for t in c.get("").json()["tasks"] if t["channel"] == "nko")
+    url = f"tasks/{t['id']}/packages"
+    pkg = c.post(url).json()["id"]
+    assert c.post(url).json()["id"] == pkg
+    assert len(c.get(url).json()) == 1
+    binary = c.get(f"packages/{pkg}").content
+    wb = load_workbook(BytesIO(binary))
+    assert wb["Проводки"]["B2"].data_type == "s"
+    assert wb["Целевые средства"]["E2"].value == 900.27
+    assert next(x for x in c.get("").json()["tasks"] if x["id"] == t["id"])["state"] == "open"
+    post_doc(c, book_doc(3)).raise_for_status()
+    assert c.post(url).json()["id"] != pkg
+    assert c.get(f"packages/{pkg}").content == binary
+    user.id = 2
+    assert c.get(f"packages/{pkg}").status_code == 404
+
+
+def test_source_reconciliation_does_not_change_finance(portal):
+    from datetime import datetime, timezone
+    from app.models import FinanceTransaction, FinanceTransactionDirection
+
+    c, _, session = portal
+    with session.begin() as s:
+        s.add(FinanceAccount(name="Test", code="test"))
+        s.add(
+            FinanceTransaction(
+                account_id=1,
+                direction=FinanceTransactionDirection.INCOME,
+                occurred_at=datetime(2026, 1, 2, 1, tzinfo=timezone.utc),
+                amount=175.93,
+            )
+        )
+    c.post("profiles", json=dict(IP, accounts=[1])).raise_for_status()
+    assert act(c, "close", 1).status_code == 409
+    assert post_doc(c, book_doc(1, source_id=1)).status_code == 422
+    post_doc(c, book_doc(1, source_id=1, amount="175.93")).raise_for_status()
+    assert post_doc(c, book_doc(2, source_id=1, amount="175.93")).status_code == 409
+    assert not c.get("profiles/1/book").json()["issues"]
+    assert c.post("profiles?profile_id=1", json=dict(IP, revision=1)).status_code == 409
+    with session.begin() as s:
+        tx = s.get(FinanceTransaction, 1)
+        assert tx.amount == 175.93
+        tx.amount = 176
+    assert c.get("profiles/1/book").json()["issues"][0]["issue"] == "changed"
+
+
+def test_year_transition_with_opening_balance(portal):
+    c, _, _ = portal
+    old = dict(IP, year=2025, start="2025-01-01")
+    c.post("profiles", json=old).raise_for_status()
+    c.post("profiles", json=IP).raise_for_status()
+    post_doc(c, book_doc(1, "51", "00", "10", "none", "2025-01-01", kind="opening")).raise_for_status()
+    assert act(c, "close", 1).status_code == 422
+    post_doc(c, book_doc(2, "00", "80", "10", "none", "2025-01-01", kind="opening")).raise_for_status()
+    post_doc(c, book_doc(3, day="2025-11-10")).raise_for_status()
+    for m in range(1, 13):
+        act(c, "close", m).raise_for_status()
+    act(c, "carry", 0, 2).raise_for_status()
+    rows = c.get("profiles/2/book").json()["trial"]
+    assert next(a for a in rows if a[0] == "51")[2] == 101027
+    assert next(a for a in rows if a[0] == "84")[3] == 100027
+    assert act(c, "carry", 0, 2).status_code == 409
+    assert act(c, "reverse", 15).status_code == 409
+
+
+def test_due_workbooks(portal, monkeypatch):
+    from app.services import book_reports
+    from app.models import BookPackage
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    c, _, session = portal
+    c.post("profiles", json=IP).raise_for_status()
+    post_doc(c, book_doc(1)).raise_for_status()
+    monkeypatch.setattr(book_reports, "today", lambda: date(2027, 4, 12))
+    with session.begin() as s:
+        profile = s.get(AccountingProfile, 1)
+        task = s.query(AccountingTask).filter_by(code="usn-report").one()
+        versions = s.query(BookPackage).filter_by(task_id=task.id)
+        task.state = "sent"
+        s.flush()
+        book_reports.prepare_due(s, profile)
+        assert not versions.count()
+        task.state = "open"
+        s.flush()
+        for _ in range(2):
+            book_reports.prepare_due(s, profile)
+        wb = load_workbook(BytesIO(versions.one().workbook))
+        assert wb["Финансовый результат"]["D4"].value == 1000.27
+        assert wb["Развёрнутое сальдо"]["D4"].value == 1000.27

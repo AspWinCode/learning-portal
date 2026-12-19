@@ -346,6 +346,15 @@ def post(db, p, actor, d, rows, file_type=None, blob=None):
 def reverse(db, p, actor, rows, row_id, op):
     row = next((r for r in active(rows) if r.id == row_id), None)
     require(row, "Операция уже отменена или недоступна", 409)
+    if row.lines and (meta := row.lines[0].get("calculation")):
+        require(
+            not any(
+                r.day > row.day and r.lines and r.lines[0].get("calculation", {}).get("ref") == meta["ref"]
+                for r in active(rows)
+            ),
+            "Сначала сторнируйте более поздние расчёты по этому сотруднику или объекту.",
+            409,
+        )
     last = closed_month(rows)
     require(
         row.day.month > last or (row.kind == "close" and row.day.month == last),

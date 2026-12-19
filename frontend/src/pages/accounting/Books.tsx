@@ -26,12 +26,24 @@ import {
 import { api } from '../../services/api/client';
 import { Profile, dateLabel, download, errorText, label, money } from './model';
 import { Action, Book, Editor, months, Values } from './bookTypes';
+import { Monthly, Tax } from './Calculations';
 import { VoucherForm } from './VoucherForm';
 
 const cash = (v: number) => money(v / 100);
 const row = { direction: 'row' as const, alignItems: 'center', flexWrap: 'wrap' as const, gap: 1 };
 const cols = ['Дт начало', 'Кт начало', 'Дт оборот', 'Кт оборот', 'Дт конец', 'Кт конец'];
-const tabs = ['Документы', 'Сверка', 'ОСВ', 'Аналитика', 'Доходы и расходы', 'Целевые средства', 'Закрытие'];
+const tabs = [
+  'Документы',
+  'Сверка',
+  'ОСВ',
+  'Аналитика',
+  'Доходы и расходы',
+  'Целевые средства',
+  'Закрытие',
+  'Зарплата',
+  'Амортизация',
+  'УСН и XML',
+];
 function Grid({ columns, rows, sums }: { columns: string[]; rows: Values; sums: number[] }) {
   if (!rows.length) return <Alert severity="info">В выбранном периоде нет данных для этого регистра.</Alert>;
   return (
@@ -195,7 +207,19 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
             </Button>
           </Stack>
         </Stack>
-        {![1, 6].includes(tab) && (
+        <Stack {...row} mt={1}>
+          {[7, 8, 9].map((n) => (
+            <Button
+              key={n}
+              size="small"
+              variant={tab === n ? 'contained' : 'outlined'}
+              onClick={() => setTab(n)}
+            >
+              {tabs[n]}
+            </Button>
+          ))}
+        </Stack>
+        {tab < 7 && ![1, 6].includes(tab) && (
           <Stack {...row} mt={2}>
             <TextField
               select
@@ -318,6 +342,16 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
               <Tab key={n} label={n} value={i} />
             ))}
           </Tabs>
+          {(tab === 7 || tab === 8) && book && (
+            <Monthly
+              key={p.id + '-' + tab + '-' + book.version}
+              p={p}
+              book={book}
+              pay={tab === 7}
+              reload={reload}
+            />
+          )}
+          {tab === 9 && book && <Tax key={p.id + '-' + book.version} p={p} book={book} />}
           {[0, 1, 3, 4].includes(tab) && (
             <TextField
               size="small"

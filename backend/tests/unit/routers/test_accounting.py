@@ -325,3 +325,158 @@ def test_due_workbooks(portal, monkeypatch):
         wb = load_workbook(BytesIO(versions.one().workbook))
         assert wb["Финансовый результат"]["D4"].value == 1000.27
         assert wb["Развёрнутое сальдо"]["D4"].value == 1000.27
+
+
+def test_payroll_and_reversal(portal):
+    from uuid import uuid4
+    from app.services.book_calc import ndfl, insurance
+    from decimal import Decimal
+
+    assert ndfl(51000000) == 9622000
+    assert ndfl(5100000, True) == 665000
+    assert insurance(2979100) == Decimal("893715.10")
+    c, _, _ = portal
+    c.post("profiles", json=ORG).raise_for_status()
+    url = "profiles/1/calculate"
+    data = dict(
+        key=str(uuid4()),
+        version=0,
+        kind="pay",
+        name="Тестов А",
+        code="01",
+        expense="26",
+        month=1,
+        days=20,
+        worked=10,
+        salary=100000,
+        regional=10000,
+        injury=0.2,
+        advance=10000,
+        opening=2390000,
+    )
+    assert c.post(url, json=data).json()["results"]["НДФЛ"] == "8600"
+    assert not c.get("profiles/1/book").json()["documents"]
+    data.update(confirm=True)
+    c.post(url, json=data).raise_for_status()
+    assert c.post(url, json=data).status_code == 409
+    data.update(version=1, month=2, key=str(uuid4()), opening=0)
+    assert c.post(url, json=data).json()["results"]["НДФЛ"] == "8800"
+    assert act(c, "reverse", 1).status_code == 409
+    act(c, "reverse", 2).raise_for_status()
+    act(c, "reverse", 1).raise_for_status()
+    assert not c.get("profiles/1/book").json()["calculations"]
+
+
+def test_asset_book(portal):
+    from uuid import uuid4
+
+    c, _, _ = portal
+    c.post("profiles", json=ORG).raise_for_status()
+    doc = book_doc(1, "01", "08", "1000", "none")
+    doc["lines"][0]["analytic"] = "PC"
+    post_doc(c, doc).raise_for_status()
+    for i, expected in enumerate(["333.33", "333.34", "333.33"], 1):
+        r = c.post(
+            "profiles/1/calculate",
+            json=dict(
+                version=i,
+                month=i,
+                key=str(uuid4()),
+                kind="asset",
+                expense="26",
+                code="PC",
+                months=4 - i,
+                residual=0,
+                confirm=True,
+            ),
+        )
+        assert r.json()["results"]["Амортизация месяца"] == expected
+    assert c.get("profiles/1/book").json()["calculations"][0]["results"]["Стоимость после начисления"] == "0.00"
+
+
+@pytest.mark.parametrize("ip", [False, True])
+@pytest.mark.parametrize("net", [False, True])
+def test_xml_and_usn(portal, ip, net):
+    from app.services.usn_xml import schema
+    from lxml import etree
+    import base64
+
+    c, _, _ = portal
+    p = dict(IP if ip else ORG, regime="net" if net else "usn", inn="500100732259" if ip else "7707083893")
+    c.post("profiles", json=p).raise_for_status()
+    post_doc(c, book_doc(1, amount="100000")).raise_for_status()
+    if net:
+        post_doc(c, book_doc(2, "26", "51", "110000", "expense", "2026-04-01")).raise_for_status()
+    payload = dict(
+        version=2 if net else 1, rate=15 if net else 6, payroll=not ip, reductions=[0] * 4 if net else [4000] * 4
+    )
+    q = c.post("profiles/1/tax", json=payload).json()["periods"]
+    assert q[-1]["total"] == (1000 if net else 2000 if ip else 3000)
+    payload.update(
+        checked=True,
+        office="7707",
+        oktmo="45382000",
+        surname="Иванов",
+        name="Иван",
+        kpp="770701001",
+        organization="ООО Тест",
+        fixed=4000 if ip and not net else 0,
+    )
+    response = c.post("profiles/1/usn", json=payload)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    root = etree.fromstring(base64.b64decode(result["content"]))
+    schema().assertValid(root)
+    assert result["name"] == root.get("ИдФайл") + ".xml"
+    assert result["draft"]
+    assert c.post("profiles/1/usn", json=dict(payload, version=0)).status_code == 409
+    assert c.post("profiles/1/usn", json=dict(payload, checked=False)).status_code == 422
+
+
+def test_queue_timestamps(monkeypatch):
+    from app.services import communication_hub as hub
+    from datetime import datetime, timezone, timedelta
+    from unittest.mock import MagicMock
+
+    db = MagicMock()
+    now = datetime(2026, 1, 1, 10)
+    monkeypatch.setattr(hub, "utcnow", lambda: now)
+    sent = []
+    monkeypatch.setattr(hub.CommunicationService, "_dispatch_one", lambda db, item, ts: sent.append(item.id))
+    dates = [
+        now,
+        now.replace(tzinfo=timezone.utc),
+        now.replace(tzinfo=timezone.utc).astimezone(timezone(timedelta(hours=8))) - timedelta(minutes=5),
+        None,
+    ]
+    db.query().filter().order_by().limit().all.return_value = [
+        SimpleNamespace(last_attempt_at=d, id=i, attempt_count=1, status="pending") for i, d in enumerate(dates)
+    ]
+    assert hub.CommunicationService.dispatch_pending(db) == 2
+    assert sent == [2, 3]
+
+
+def test_queue_respects_review_and_claims_once(monkeypatch):
+    from app.services import communication_hub as hub
+    from app.models import CommunicationQueue as Queue
+
+    engine = create_engine("sqlite://")
+    Queue.__table__.create(engine)
+    session = sessionmaker(bind=engine, expire_on_commit=False)
+    deliveries = []
+
+    def fake_send(channel, payload):
+        deliveries.append(payload["id"])
+        return True, None, None
+
+    monkeypatch.setattr(hub, "_send_transport", fake_send)
+    monkeypatch.setattr(hub, "log_action", lambda *a, **kw: None)
+    with session() as db:
+        for i, status in enumerate(["review_pending", "review_sending", "pending"]):
+            db.add(Queue(status=status, recipient_type="student", recipient_id=1, channel="email", payload={"id": i}))
+        db.commit()
+        assert hub.CommunicationService.dispatch_pending(db) == 1
+        assert hub.CommunicationService.dispatch_pending(db) == 0
+        assert deliveries == [2]
+        assert db.query(Queue).filter_by(status="sent").one().attempt_count == 1
+    engine.dispose()

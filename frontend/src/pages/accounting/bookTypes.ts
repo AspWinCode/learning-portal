@@ -35,7 +35,15 @@ export type BankItem = {
   account: number;
 };
 export type Values = (string | number | null)[][];
+export type Calculation = {
+  id: number;
+  month: number;
+  ref: string;
+  inputs: Record<string, string | number | boolean>;
+  results: Record<string, string>;
+};
 export type Book = {
+  calculations: Calculation[];
   accounts: Record<string, string>;
   tax_codes: Record<string, string>;
   roles: Record<string, string>;

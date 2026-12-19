@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, defer
 from app.database import get_db
 from app.models import AccountingProfile, AccountingTask, BookVoucher, BookPackage, User
 from app.routers.accounting import owner, profile_for
-from app.services import books
+from app.services import books, book_calc, usn_xml
 from app.services.books import require
 from app.services.book_reports import prepare, workbook
 
@@ -67,6 +67,7 @@ def view(
     current = books.active(rows)
     issues = books.differences(rows, books.sources(db, p))
     return dict(
+        calculations=book_calc.history(rows),
         accounts=books.ACCOUNTS,
         tax_codes=books.TAX,
         roles=books.ROLES,
@@ -239,3 +240,37 @@ def download_package(package_id: int, db: Session = Depends(get_db), user: User 
     )
     require(r, "Пакет не найден", 404)
     return download(r.workbook, f"task-{r.task_id}-v{r.id}.xlsx")
+
+
+@router.post("/profiles/{pid}/calculate")
+def calculate(
+    pid: int,
+    data: book_calc.Payroll | book_calc.Asset,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: User = Depends(owner),
+):
+    p = profile_for(db, user, pid, True)
+    response.headers["Cache-Control"] = "no-store"
+    rows = books.entries(db, p)
+    require(not repeated(rows, data.key), "Расчёт уже проведён, обновите учёт.", 409)
+    return book_calc.calculate(db, p, user.id, rows, data)
+
+
+@router.post("/profiles/{pid}/tax")
+def tax(pid: int, data: usn_xml.Tax, response: Response, db: Session = Depends(get_db), user: User = Depends(owner)):
+    p = profile_for(db, user, pid)
+    response.headers["Cache-Control"] = "no-store"
+    return usn_xml.tax(p, books.entries(db, p), data)
+
+
+@router.post("/profiles/{pid}/usn")
+def usn(pid: int, data: usn_xml.Return, response: Response, db: Session = Depends(get_db), user: User = Depends(owner)):
+    import base64
+
+    p = profile_for(db, user, pid, True)
+    rows = books.entries(db, p)
+    require(not books.differences(rows, books.sources(db, p)), "Сначала устраните расхождения с журналом")
+    name, content = usn_xml.declaration(p, rows, data)
+    response.headers["Cache-Control"] = "no-store"
+    return dict(name=name, content=base64.b64encode(content).decode(), draft=books.closed_month(rows) != 12)

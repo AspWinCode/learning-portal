@@ -12,7 +12,7 @@ from app.services.max_messenger import is_configured as max_is_configured
 from app.services.max_messenger import send_message, send_message_personal
 from app.services.sms_gateway import is_configured as sms_is_configured
 from app.services.sms_gateway import send_sms
-from app.utils.datetime import utcnow
+from app.utils.datetime import as_naive_utc, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -247,20 +247,27 @@ class CommunicationService:
         )
         processed = 0
         for item in candidates:
-            if item.last_attempt_at is not None and item.last_attempt_at + _retry_delay(int(item.attempt_count or 0)) > now:
+            last_attempt = as_naive_utc(item.last_attempt_at)
+            if last_attempt is not None and last_attempt + _retry_delay(int(item.attempt_count or 0)) > now:
                 continue
-            CommunicationService._dispatch_one(db, item, now)
-            processed += 1
+            if item.status != "pending":
+                continue
+            # A second worker may have claimed this row or finished a failed attempt.
+            attempts = item.attempt_count
+            claimed = db.query(CommunicationQueue).filter_by(
+                id=item.id, status="pending", attempt_count=attempts
+            ).update({"status": "sending", "attempt_count": attempts + 1, "last_attempt_at": now},
+                     synchronize_session=False)
+            db.commit()
+            if claimed:
+                db.refresh(item)
+                CommunicationService._dispatch_one(db, item, now)
+                processed += 1
         return processed
 
     @staticmethod
     def _dispatch_one(db: Session, item: CommunicationQueue, now: datetime) -> None:
         payload = item.payload or {}
-        item.status = "sending"
-        item.attempt_count = int(item.attempt_count or 0) + 1
-        item.last_attempt_at = now
-        db.commit()
-
         success, transport_id, error = _send_transport(item.channel, payload)
         if success:
             item.status = "sent"

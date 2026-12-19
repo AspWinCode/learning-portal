@@ -62,7 +62,7 @@ const CommunicationsSettingsPage: React.FC = () => {
     try {
       const [templatesData, queueData] = await Promise.all([
         communicationsApi.getTemplates(),
-        communicationsApi.getQueue({ limit: 100, status: queueStatusFilter || undefined }),
+        communicationsApi.getQueue({ limit: queueStatusFilter.startsWith("review_") ? 500 : 100, status: queueStatusFilter || undefined }),
       ]);
       setTemplates(templatesData);
       setQueue(queueData);
@@ -360,6 +360,8 @@ const CommunicationsSettingsPage: React.FC = () => {
                 onChange={(event) => setQueueStatusFilter(event.target.value)}
               >
                 <MenuItem value="">Все</MenuItem>
+                <MenuItem value="review_pending">На проверке · ожидали отправки</MenuItem>
+                <MenuItem value="review_sending">На проверке · результат неизвестен</MenuItem>
                 <MenuItem value="pending">pending</MenuItem>
                 <MenuItem value="sending">sending</MenuItem>
                 <MenuItem value="sent">sent</MenuItem>
@@ -387,7 +389,8 @@ const CommunicationsSettingsPage: React.FC = () => {
                   <TableCell>{item.recipient_type} #{item.recipient_id}</TableCell>
                   <TableCell>{item.channel}</TableCell>
                   <TableCell>{item.template_name || item.template_id || '—'}</TableCell>
-                  <TableCell>{item.status}</TableCell>
+                  <TableCell>{item.status === 'review_pending' ? 'На проверке · ожидало отправки' :
+                    item.status === 'review_sending' ? 'На проверке · результат неизвестен' : item.status}</TableCell>
                   <TableCell>{item.attempt_count}</TableCell>
                   <TableCell>{item.error || '—'}</TableCell>
                 </TableRow>

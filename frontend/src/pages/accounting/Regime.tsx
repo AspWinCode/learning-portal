@@ -143,8 +143,9 @@ export function Regime({ p, book }: { p: Profile; book: Book }) {
           считаются по действующему режиму.
         </Alert>
       )}
-      <Alert severity={book.issues.length || !p.accounts.length ? 'warning' : 'info'}>
-        Расчёт по налоговым отметкам проводок за весь год. {!p.accounts.length && 'Нет привязанных счетов. '}
+      <Alert severity={book.issues.length || (!p.accounts.length && !book.feed) ? 'warning' : 'info'}>
+        Расчёт по налоговым отметкам проводок за весь год.{' '}
+        {!p.accounts.length && !book.feed && 'Нет привязанных счетов. '}
         Расхождений по журналу {book.issues.length}. Проверьте полноту данных. Сценарий ниже не меняет
         проводки и не переносится в декларацию.
       </Alert>

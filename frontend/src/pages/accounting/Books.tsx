@@ -27,6 +27,7 @@ import { api } from '../../services/api/client';
 import { Profile, dateLabel, download, errorText, label, money } from './model';
 import { Action, Book, Editor, months, Values } from './bookTypes';
 import { Monthly, Tax } from './Calculations';
+import { BankFeed, Batch, categories } from './BankFeed';
 import { Regime } from './Regime';
 import { VoucherForm } from './VoucherForm';
 
@@ -88,6 +89,7 @@ function Grid({ columns, rows, sums }: { columns: string[]; rows: Values; sums: 
 export function Books({ profile: p, today }: { profile: Profile; today: string }) {
   const url = '/accounting/profiles/' + p.id;
   const [book, setBook] = useState<Book>();
+  const [category, setCategory] = useState('');
   const [filter, setFilter] = useState('');
   const [tab, setTab] = useState(0);
   const [first, setFirst] = useState(1);
@@ -170,7 +172,12 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
         ...d.lines.flatMap((l) => [l.debit, l.credit, l.analytic]),
       ]),
     ) || [];
-  const issues = book?.issues.filter((s) => matches([s.id, s.description, s.party, s.account])) || [];
+  const issues =
+    book?.issues.filter(
+      (s) =>
+        (!category || s.category === category) &&
+        matches([s.id, s.description, s.party, s.account, s.reference, s.day]),
+    ) || [];
   const detail = book?.detail.filter((v) => matches(v)) || [];
   const tax = book?.tax.filter((v) => matches(v)) || [];
   const total = book?.trial.length
@@ -281,7 +288,7 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
             {[
               ['Изменение денег · 50, 51, 52, 55', book.journal.length ? cash(book.cash) : 'Нет записей'],
               ['Результат 90 и 91 до закрытия', book.journal.length ? cash(book.result) : 'Нет записей'],
-              ['К сверке за год', p.accounts.length ? book.issues.length : 'Счета не выбраны'],
+              ['К сверке за год', book.feed || p.accounts.length ? book.issues.length : 'Счета не выбраны'],
             ].map(([n, v]) => (
               <Box
                 key={n}
@@ -300,6 +307,20 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
       {error && <Alert severity="error">{error}</Alert>}
       {book && (
         <>
+          {book.feed && [0, 1, 10].includes(tab) && (
+            <BankFeed
+              feed={book.feed}
+              category={tab === 1 ? category : ''}
+              onPick={(k) => {
+                setCategory(k);
+                setTab(1);
+                setFilter('');
+                setFirst(1);
+                setLast(12);
+                setLimit(40);
+              }}
+            />
+          )}
           {book.unbalanced !== 0 && (
             <Alert severity="error">
               Входящие остатки не сходятся на {cash(Math.abs(book.unbalanced))}. Сверьте счёт 00 перед
@@ -312,6 +333,7 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
               action={
                 <Button
                   onClick={() => {
+                    setCategory('');
                     setTab(1);
                     setFilter('');
                     setFirst(1);
@@ -331,6 +353,7 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
             scrollButtons="auto"
             allowScrollButtonsMobile
             onChange={(_, v) => {
+              setCategory('');
               setTab(v);
               setLimit(40);
               setFilter('');
@@ -398,7 +421,12 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
                   <Stack {...row}>
                     <Chip label={book.roles[d.kind]} size="small" />
                     <Typography variant="body2">
-                      {dateLabel(d.day)} · № {d.id} {d.source_id ? '· Журнал № ' + d.source_id : ''}
+                      {dateLabel(d.day)} · № {d.id}{' '}
+                      {d.source_id
+                        ? d.source_id < 0
+                          ? '· Точка № ' + -d.source_id
+                          : '· Журнал № ' + d.source_id
+                        : ''}
                       {d.reverses_id ? ' · к № ' + d.reverses_id : ''}
                     </Typography>
                     {!book.active.includes(d.id) && !d.reverses_id && (
@@ -474,9 +502,10 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
                 Сверяйте с выпиской и первичкой. Исключайте только с основанием. Зачисления учеников не
                 меняются.
               </Alert>
+              <Batch key={category} items={issues} p={p} book={book} category={category} done={reload} />
               {!issues.length && (
                 <Typography>
-                  {!p.accounts.length
+                  {!p.accounts.length && !book.feed
                     ? 'Закрепите счета за профилем в настройках.'
                     : 'По фильтру нет расхождений. Отдельно проверьте полноту выписки.'}
                 </Typography>
@@ -485,7 +514,8 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
                 <Paper key={s.id} variant="outlined" sx={{ p: 2, borderRadius: 3, overflowWrap: 'anywhere' }}>
                   <Stack {...row} justifyContent="space-between">
                     <Typography variant="body2">
-                      {dateLabel(s.day)} · № {s.id} · счёт {s.account}
+                      {dateLabel(s.day)} · № {Math.abs(s.id)} · счёт {s.account}{' '}
+                      {s.reference && ' · операция …' + s.reference}
                     </Typography>
                     <b>
                       {s.direction === 'income' ? 'Приход' : s.direction === 'expense' ? 'Расход' : 'Перевод'}{' '}
@@ -494,6 +524,13 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
                   </Stack>
                   <Typography fontWeight={700}>{s.party || 'Контрагент не указан'}</Typography>
                   <Typography variant="body2">{s.description}</Typography>
+                  {s.category && (
+                    <Chip
+                      size="small"
+                      color={s.category === 'ambiguous' ? 'warning' : 'default'}
+                      label={categories[s.category]}
+                    />
+                  )}
                   {s.duplicate && (
                     <Chip color="warning" size="small" label={'Похожая запись № ' + s.duplicate} />
                   )}
@@ -588,7 +625,7 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
                 счетов 90 и 91 на 99. В декабре также закрываются субсчета и итог 99 переносится на 84.
                 Проверьте соответствие вашей учётной политике.
               </Alert>
-              {!p.accounts.length && (
+              {!p.accounts.length && !book.feed && (
                 <Alert severity="warning">
                   Нет закреплённых счетов. Сверка банковских движений не выполнялась.
                 </Alert>

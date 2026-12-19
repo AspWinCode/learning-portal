@@ -5356,3 +5356,29 @@ class BookPackage(Base):
     digest = Column(String(64), nullable=False)
     workbook = Column(LargeBinary, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+class BookFeed(Base):
+    """Server-enrolled, verified bank account scope. Never inferred from a form INN alone."""
+    __tablename__ = "book_feeds"
+    profile_id = Column(Integer, ForeignKey("accounting_profiles.id"), primary_key=True)
+    owner_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    identity = Column(String(64), nullable=False, unique=True)
+    mask = Column(String(4), nullable=False)
+    checked = Column(DateTime(timezone=True))
+    attempted = Column(DateTime(timezone=True))
+    error = Column(String(32))
+    through = Column(Date)
+    revision = Column(Integer, nullable=False, default=0)
+
+
+class BookMovement(Base):
+    __tablename__ = "book_movements"
+    __table_args__ = (
+        UniqueConstraint("profile_id","transaction_key",name="uq_book_bank_transaction"),
+        UniqueConstraint("profile_id","payment_key",name="uq_book_bank_payment"),
+    )
+    id = Column(Integer,primary_key=True)
+    profile_id = Column(Integer, ForeignKey("book_feeds.profile_id"), nullable=False)
+    transaction_key = Column(String(64),nullable=False)
+    payment_key = Column(String(64))
+    data = Column(JSON,nullable=False)

@@ -697,7 +697,7 @@ export default function TaxCalendarPage() {
                           ИНН {p.inn} · {regimes[p.regime]} · контроль с {dateLabel(p.start)}
                         </Typography>
                         <Typography variant="body2" color="text.secondary">
-                          Ответственный — {p.responsible || 'владелец'}. Счетов — {p.accounts.length}.
+                          Ответственный — {p.responsible || 'владелец'}. Счетов — {p.accounts.length + (p.feed ? 1 : 0)}.
                           Проверка планировщика — {p.last_check ? dateLabel(p.last_check) : 'ожидается'}.
                         </Typography>
                         <Divider sx={{ my: 1.5 }} />

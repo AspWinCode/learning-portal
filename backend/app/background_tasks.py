@@ -110,6 +110,12 @@ def task_owner_workspace_notification_web_push_dispatch() -> None:
     run_owner_workspace_notification_web_push_dispatch()
 
 
+@dramatiq.actor(queue_name="periodic", max_retries=0)
+def task_accounting_bank():
+    from app.services.book_bank import sync_all
+    sync_all()
+
+
 @dramatiq.actor(queue_name="periodic")
 def task_accounting_packages() -> None:
     from app.services.book_reports import daily_packages

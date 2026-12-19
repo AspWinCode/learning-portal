@@ -16,6 +16,7 @@ export type Profile = {
   start: string;
   region: string;
   regime: string;
+  feed?: import('./bookTypes').Feed | null;
   ogrn?: string;
   kpp?: string;
   okpo?: string;

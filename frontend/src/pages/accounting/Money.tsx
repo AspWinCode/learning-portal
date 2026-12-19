@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Box, Button, LinearProgress, Paper, Stack, TextField, Typography } from '@mui/material';
 import { api } from '../../services/api/client';
+import { BankFeed } from './BankFeed';
 import { Account, money, Profile, Turnover } from './model';
 
 function Estimate() {
@@ -74,10 +75,17 @@ export function Money({ p, accounts, edit }: { p: Profile; accounts: Account[]; 
     <Paper variant="outlined" sx={{ p: 2.5, mb: 2 }}>
       <Stack spacing={2}>
         <Typography variant="h6">Сверка счетов за {p.year} год</Typography>
+        {p.feed && <BankFeed feed={p.feed} />}
         {!p.accounts.length ? (
-          <Alert severity="info" action={<Button onClick={edit}>Настроить</Button>}>
-            Выберите счета для сверки.
-          </Alert>
+          p.feed ? (
+            <Alert severity="info">
+              Откройте «Учёт → Сверка», чтобы проверить назначения и провести операции.
+            </Alert>
+          ) : (
+            <Alert severity="info" action={<Button onClick={edit}>Настроить</Button>}>
+              Выберите счета для сверки.
+            </Alert>
+          )
         ) : failed ? (
           <Alert severity="error" action={<Button onClick={() => setReload(reload + 1)}>Повторить</Button>}>
             Не удалось получить обороты. Итоги недоступны.

@@ -230,7 +230,7 @@ def valid_line(p, d, leg):
     else:
         require(not leg.patent, "Для этой строки номер патента не нужен")
         if leg.tax != "none":
-            require(p.settings["regime"] in ("usn", "net", "osno","ausn"), "Уточните режим для налогового регистра")
+            require(p.settings["regime"] in ("usn", "net", "osno", "ausn"), "Уточните режим для налогового регистра")
         if leg.tax in ("expense", "cost_refund"):
             require(p.settings["regime"] in ("net", "osno"), "Расходы не уменьшают базу выбранного режима")
     return line(
@@ -246,8 +246,11 @@ def valid_line(p, d, leg):
 
 
 def sources(db, p):
+    from app.services.book_bank import sources as bank_sources
+
+    bank = bank_sources(db, p)
     if not p.settings["accounts"]:
-        return []
+        return bank
     items = (
         db.query(Tx)
         .filter(
@@ -259,7 +262,7 @@ def sources(db, p):
         .all()
     )
     warnings = payment_warnings(db, items)
-    return [
+    return bank + [
         dict(
             id=t.id,
             account=t.account_id,
@@ -288,7 +291,7 @@ def differences(rows, bank):
     return result
 
 
-def post(db, p, actor, d, rows, file_type=None, blob=None):
+def post(db, p, actor, d, rows, file_type=None, blob=None, bank_rows=None):
     require(d.day.year == p.year and d.day <= today(), "Дата вне отчётного года или ещё не наступила")
     require(d.day.month > closed_month(rows), "Период закрыт", 409)
     require(
@@ -307,8 +310,14 @@ def post(db, p, actor, d, rows, file_type=None, blob=None):
             "Операция уже разобрана. Для исправления используйте сторно.",
             409,
         )
-        src = next((x for x in sources(db, p) if x["id"] == d.source_id), None)
+        src = next(
+            (x for x in (bank_rows if bank_rows is not None else sources(db, p)) if x["id"] == d.source_id), None
+        )
         require(src and src["day"] == d.day.isoformat(), "Источник недоступен или дата изменилась", 409)
+        require(
+            src.get("category") != "ambiguous" or d.reviewed_duplicate,
+            "Сначала проверьте неоднозначную связь с зачислением",
+        )
         require(not src["duplicate"] or d.reviewed_duplicate, "Сначала проверьте похожую операцию по выписке")
         if d.kind == "entry":
             require(sum(leg["cents"] for leg in lines) == src["cents"], "Сумма проводок отличается от журнала")
@@ -421,6 +430,9 @@ def close(db, p, actor, rows, month, op):
     require(month == closed_month(rows) + 1 and month <= 12, "Закрывайте месяцы последовательно", 409)
     end = last_day(p.year, month)
     require(end <= today(), "Месяц ещё не завершён")
+    from app.services.book_bank import ready
+
+    require(ready(db, p), "Проверьте обновление выписки Точки перед закрытием", 409)
     issues = differences(rows, sources(db, p))
     require(
         not any(

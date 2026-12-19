@@ -25,7 +25,7 @@ def report_range(task):
     return 1, 12
 
 
-def workbook(p, rows, issues, first, last, task=None):
+def workbook(p, rows, issues, first, last, task=None, feed=None):
     data = analytics(rows, first, last)
     wb = Workbook()
     wb.remove(wb.active)
@@ -100,7 +100,16 @@ def workbook(p, rows, issues, first, last, task=None):
     ]
     if task:
         checks.extend([["Задача", f"№ {task.id} · срок {task.due:%d.%m.%Y}"], ["Основание", task.reason]])
-    if not settings["accounts"]:
+    if feed:
+        checks.append(
+            [
+                "Точка •" + feed.mask,
+                "Проверьте синхронизацию выписки"
+                if feed.error or not feed.through
+                else "Выписка по " + str(feed.through) + ". Проверьте непроведённые операции на листе сверки.",
+            ]
+        )
+    elif not settings["accounts"]:
         checks.append(["Важно", "Отсутствует привязка счетов финансового журнала. Полнота сверки не установлена."])
     if not data["journal"] or closed_month(rows) < last or issues or data["unbalanced"]:
         checks.append(
@@ -229,7 +238,7 @@ def workbook(p, rows, issues, first, last, task=None):
     )
     table(
         "Сверка за год",
-        ["ID", "Дата", "Контрагент", "Сумма", "Состояние"],
+        ["ID", "Дата", "Контрагент", "Сумма", "Состояние", "Счёт", "Направление", "Назначение", "Операция в банке"],
         [
             [
                 s["id"],
@@ -237,6 +246,10 @@ def workbook(p, rows, issues, first, last, task=None):
                 s["party"],
                 s["cents"],
                 {"new": "Не разобрано", "changed": "Изменено", "missing": "Источник недоступен"}[s["issue"]],
+                s.get("account"),
+                {"income": "Поступление", "expense": "Списание"}.get(s.get("direction"), "Перевод"),
+                s.get("description"),
+                s.get("reference"),
             ]
             for s in issues
         ],
@@ -279,13 +292,25 @@ def workbook(p, rows, issues, first, last, task=None):
 def prepare(db, p, task, author, rows, issues):
     first, last = report_range(task)
     # Include account mapping, changed bank rows, corrections and report scope in the version key.
-    payload = [2, p.revision, task.title, task.due.isoformat(), task.reason, [r.id for r in rows], issues]
+    from app.services.book_bank import feed_for
+
+    feed = feed_for(db, p)
+    payload = [
+        3,
+        [feed.revision, feed.error] if feed else None,
+        p.revision,
+        task.title,
+        task.due.isoformat(),
+        task.reason,
+        [r.id for r in rows],
+        issues,
+    ]
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     existing = db.query(BookPackage).filter_by(task_id=task.id, digest=digest).first()
     if existing:
         return existing
     package = BookPackage(
-        task_id=task.id, author_id=author, digest=digest, workbook=workbook(p, rows, issues, first, last, task)
+        task_id=task.id, author_id=author, digest=digest, workbook=workbook(p, rows, issues, first, last, task, feed)
     )
     db.add(package)
     db.flush()

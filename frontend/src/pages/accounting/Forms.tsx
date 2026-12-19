@@ -119,7 +119,7 @@ export function ProfileForm({
       title={p.id ? 'Настройки плательщика' : 'Новый плательщик'}
       close={close}
       submit={async () => {
-        const { id, last_check, ...body } = p;
+        const { id, last_check, feed, ...body } = p;
         const r = await api.post('/accounting/profiles', body, { params: { profile_id: id } });
         await saved(r.data.id);
       }}
@@ -367,29 +367,38 @@ export function ProfileForm({
         </>
       )}
       <Divider>Счета для сверки</Divider>
+      {p.feed && (
+        <Alert severity="info">
+          Выписка Точки •{p.feed.mask} уже подключена по ИНН. Ниже доступны дополнительные счета.
+        </Alert>
+      )}
       <Typography variant="body2">
         Выберите только счета этого плательщика. Один счёт можно закрепить за одним ИНН в пределах года.
       </Typography>
       <Box>
-        {accounts.map((a) => (
-          <FormControlLabel
-            key={a.id}
-            label={
-              a.name +
-              (a.owner_scope === 'personal' ? ' · личный' : a.owner_scope === 'mixed' ? ' · смешанный' : '')
-            }
-            control={
-              <Checkbox
-                checked={p.accounts.includes(a.id)}
-                onChange={(e) =>
-                  patch({
-                    accounts: e.target.checked ? [...p.accounts, a.id] : p.accounts.filter((k) => k !== a.id),
-                  })
-                }
-              />
-            }
-          />
-        ))}
+        {accounts
+          .filter((a) => !initial.feed || !a.name.toLowerCase().includes('точка'))
+          .map((a) => (
+            <FormControlLabel
+              key={a.id}
+              label={
+                a.name +
+                (a.owner_scope === 'personal' ? ' · личный' : a.owner_scope === 'mixed' ? ' · смешанный' : '')
+              }
+              control={
+                <Checkbox
+                  checked={p.accounts.includes(a.id)}
+                  onChange={(e) =>
+                    patch({
+                      accounts: e.target.checked
+                        ? [...p.accounts, a.id]
+                        : p.accounts.filter((k) => k !== a.id),
+                    })
+                  }
+                />
+              }
+            />
+          ))}
         {!accounts.length && 'Нет доступных счетов'}
       </Box>
       {p.id && (

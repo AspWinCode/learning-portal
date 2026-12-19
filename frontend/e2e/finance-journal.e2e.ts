@@ -150,5 +150,5 @@ test('Бюджет: расход без плана виден, пустой пл
   await page.getByRole('tab', { name: 'Бюджет', exact: true }).click();
   const row = page.getByRole('row').filter({ hasText: 'Комиссии' });
   await expect(row.getByPlaceholder('Нет плана')).toHaveValue('');
-  await expect(row.getByText('990,00', { exact: true })).toBeVisible();
+  await expect(row.getByText(/990,00\s*₽/)).toBeVisible();
 });

@@ -1384,9 +1384,12 @@ async def set_learning_links(
     else:
         setting.value = raw
         db.add(setting)
-    db.commit()
-    db.refresh(setting)
-    log_action(db, current_user.id, "update_learning_links", "app_setting", LEARNING_LINKS_KEY, {"count": len(items)})
+    db.flush()
+    # The audit helper commits the setting and audit entry in the same transaction.
+    log_action(
+        db, current_user.id, "update_learning_links", "app_setting", setting.id,
+        {"key": LEARNING_LINKS_KEY, "count": len(items)},
+    )
     return LearningLinksResponse(items=items)
 
 

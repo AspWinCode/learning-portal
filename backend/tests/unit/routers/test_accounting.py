@@ -57,7 +57,15 @@ def test_ano_and_unconfirmed_inputs():
 @pytest.fixture
 def portal(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path.as_posix()}/accounting.db")
-    from app.models import BookVoucher, BookPackage, FinanceTransaction, BankTransaction
+    from app.models import (
+        BookVoucher,
+        BookPackage,
+        FinanceTransaction,
+        BankTransaction,
+        BankTransactionAlias,
+        BookFeed,
+        BookMovement,
+    )
     from app.routers.books import router as books_router
 
     for model in (
@@ -69,6 +77,9 @@ def portal(tmp_path):
         BookPackage,
         FinanceTransaction,
         BankTransaction,
+        BankTransactionAlias,
+        BookFeed,
+        BookMovement,
     ):
         model.__table__.create(engine)
     session = sessionmaker(bind=engine)
@@ -627,3 +638,128 @@ def test_owner_forecasts(portal):
     assert compare["АУСН с травматизмом"] == 83160
     assert compare["УСН с взносами"] == 134166
     assert c.get("profiles/2/book").json()["version"] == 0
+
+
+def test_bank_safe_import(portal, monkeypatch):
+    from app.models import BookMovement, BankTransaction, FinanceTransaction, BookFeed
+    from app.services import book_bank as sync
+    from copy import deepcopy
+    from datetime import timedelta
+
+    c, user, session = portal
+    c.post("profiles", json=IP).raise_for_status()
+    account = "1" * 20 + "/" + "0" * 9
+    directory = (
+        [dict(taxCode=IP["inn"], customerCode="abc")],
+        [
+            dict(
+                customerCode="abc", accountId=account, currency="RUB", status="Enabled", accountSubType="CurrentAccount"
+            )
+        ],
+    )
+    day = date(2026, 1, 1)
+    monkeypatch.setattr(sync, "today", lambda: date(2026, 12, 19))
+    one = dict(
+        transactionId="s1",
+        paymentId="p1",
+        documentProcessDate=day.isoformat(),
+        creditDebitIndicator="Credit",
+        Amount=dict(amount="2000.00", currency="RUB"),
+        status="Booked",
+        DebtorParty=dict(name="Тест"),
+    )
+    two = dict(one, transactionId="s2", paymentId="p2")
+    fee = dict(
+        one,
+        transactionId="s3",
+        paymentId="p3",
+        creditDebitIndicator="Debit",
+        Amount=dict(amount="100", currency="RUB"),
+        description="Комиссия за платеж",
+    )
+    statement = dict(
+        accountId=account,
+        status="Ready",
+        startDateTime=day.isoformat(),
+        endDateTime=(sync.today() + timedelta(days=1)).isoformat(),
+        startDateBalance=0,
+        endDateBalance=3900,
+        Transaction=[one, two, fee, one],
+    )
+    payload = dict(Data=dict(Statement=[statement]), Meta=dict(totalPages=1))
+    monkeypatch.setattr(sync.bank, "fetch_statement_ready", lambda *a, **kw: deepcopy(payload))
+    with session.begin() as db:
+        from sqlalchemy import text
+
+        db.execute(text("create table users(id integer primary key, role text, is_active boolean)"))
+        db.execute(text("insert into users values (1,'owner',1)"))
+        sync.enroll(db, db.get(AccountingProfile, 1), directory)
+        db.add(
+            BankTransaction(
+                id=1,
+                tochka_account_id=account.split("/")[0],
+                operation_id="p1",
+                payment_date=day.isoformat(),
+                amount=2000,
+                status="applied",
+            )
+        )
+        db.add(FinanceAccount(id=1, name="Точка", code="tochka_ip"))
+    assert sync.sync_one(1, session, directory) == 3
+    assert sync.sync_one(1, session, directory) == 0
+    data = c.get("profiles/1/book").json()
+    assert data["feed"]["counts"] == dict(income=2, expense=1, linked=1, receipt=1, fee=1)
+    assert data["feed"]["projected_income"] == 2000
+    import app.database
+
+    monkeypatch.setattr(app.database, "SessionLocal", session)
+    monkeypatch.setattr(sync, "directory", lambda: directory)
+    sync.sync_all()
+    assert c.get("profiles/1/registers").content.startswith(b"PK")
+    assert c.get("").json()["profiles"][0]["feed"]["pending"] == 3
+    assert c.post("profiles?profile_id=1", json=dict(IP, accounts=[1], revision=1)).status_code == 409
+    issue = next(i for i in data["issues"] if i["category"] == "linked")
+    args = dict(revision=1, version=0, confirmed=True, ids=[issue["id"]], category="linked")
+    assert c.post("profiles/1/bank-batch", json=dict(args, ids=[issue["id"], -999])).status_code == 422
+    assert not c.get("profiles/1/book").json()["documents"]
+    c.post("profiles/1/bank-batch", json=args).raise_for_status()
+    assert c.post("profiles/1/bank-batch", json=args).status_code == 409
+    after = c.get("profiles/1/book").json()
+    assert len(after["issues"]) == 2 and after["feed"]["projected_income"] == 2000
+    assert after["tax_summary"] == [["", 200000, 0]]
+    assert sync.sync_one(1, session, directory) == 0
+    statement.update(Transaction=[one, fee], endDateBalance=1900)
+    assert sync.sync_one(1, session, directory) is None
+    assert c.get("profiles/1/book").json()["feed"]["error"] == "missing"
+    statement.update(Transaction=[one, two, fee], endDateBalance=4000)
+    assert sync.sync_one(1, session, directory) is None
+    with session() as db:
+        assert db.get(BookFeed, 1).error == "balance"
+        assert db.query(BookMovement).count() == 3
+        assert db.get(BankTransaction, 1).status == "applied"
+        assert db.query(FinanceTransaction).count() == 0
+    user.id = 2
+    assert c.get("profiles/1/book").status_code == 404
+    assert c.post("profiles/1/bank-batch", json=args).status_code == 404
+    assert not c.get("").json()["profiles"]
+
+
+def test_bank_reject_wrong_taxpayer():
+    from app.services import book_bank as sync
+
+    with pytest.raises(sync.Incomplete):
+        sync.resolve(
+            "wrong",
+            (
+                [dict(customerCode="x", taxCode="other")],
+                [
+                    dict(
+                        customerCode="x",
+                        accountId="1" * 20 + "/" + "0" * 9,
+                        status="Enabled",
+                        currency="RUB",
+                        accountSubType="CurrentAccount",
+                    )
+                ],
+            ),
+        )

@@ -22,7 +22,24 @@ export type Voucher = {
   author: number;
   created_at: string;
 };
+export type Feed = {
+  mask: string;
+  checked: string | null;
+  through: string | null;
+  error: string | null;
+  ready: boolean;
+  revision: number;
+  counts: Record<string, number>;
+  amounts: Record<string, number>;
+  pending: number;
+  estimates: Record<string, number>;
+  projected_income: number;
+  include_linked: boolean;
+  manual: boolean;
+};
 export type BankItem = {
+  category?: string;
+  reference?: string;
   id: number;
   day: string;
   party: string;
@@ -32,7 +49,7 @@ export type BankItem = {
   duplicate: number | null;
   issue: 'new' | 'changed' | 'missing';
   voucher?: number;
-  account: number;
+  account: number | string;
 };
 export type Values = (string | number | null)[][];
 export type Calculation = {
@@ -43,6 +60,7 @@ export type Calculation = {
   results: Record<string, string>;
 };
 export type Book = {
+  feed?: Feed | null;
   calculations: Calculation[];
   accounts: Record<string, string>;
   tax_codes: Record<string, string>;

@@ -48,7 +48,7 @@ export function VoucherForm({
     s?.day ||
       (opening ? p.year + '-01-01' : today.slice(0, 4) === String(p.year) ? today : p.year + '-12-31'),
   );
-  const [number, setNumber] = useState(s ? 'Журнал № ' + s.id : '');
+  const [number, setNumber] = useState(s ? (s.id < 0 ? 'Точка № ' + -s.id : 'Журнал № ' + s.id) : '');
   const [party, setParty] = useState(s?.party || '');
   const [memo, setMemo] = useState(exclude ? '' : s?.description || '');
   const [project, setProject] = useState('');
@@ -100,13 +100,15 @@ export function VoucherForm({
         <Stack component="form" id="book-form" spacing={2} sx={{ pt: 1 }} onSubmit={save}>
           {s && (
             <Alert severity="info">
-              № {s.id} · {s.day} · {money(s.cents / 100)} · {s.description}. Запись в финансовом журнале и
-              зачисление ученику не изменятся.
+              № {Math.abs(s.id)} · {s.day} · {money(s.cents / 100)} · {s.description}. Запись в финансовом
+              журнале и зачисление ученику не изменятся.
             </Alert>
           )}
-          {s?.duplicate && (
+          {(s?.duplicate || s?.category === 'ambiguous') && (
             <Alert severity="warning">
-              Возможный дубль с операцией № {s.duplicate}. Сопоставьте обе записи с выпиской.
+              {s.duplicate
+                ? 'Возможный дубль с операцией № ' + s.duplicate
+                : 'Неоднозначная связь с зачислением. Сверьте идентификаторы операций.'}
               <br />
               <FormControlLabel
                 control={<Checkbox checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />}
@@ -246,8 +248,9 @@ export function VoucherForm({
                             k === 'none' ||
                             (k.startsWith('patent')
                               ? p.patents.length > 0
-                              : ['usn', 'net', 'osno'].includes(p.regime) &&
-                                (!['expense', 'cost_refund'].includes(k) || p.regime !== 'usn')),
+                              : ['usn', 'net', 'osno', 'ausn'].includes(p.regime) &&
+                                (!['expense', 'cost_refund'].includes(k) ||
+                                  !['usn', 'ausn'].includes(p.regime))),
                         )
                         .map(([k, v]) => (
                           <MenuItem key={k} value={k}>
@@ -333,7 +336,7 @@ export function VoucherForm({
           form="book-form"
           type="submit"
           variant="contained"
-          disabled={busy || (!!s?.duplicate && !reviewed)}
+          disabled={busy || ((!!s?.duplicate || s?.category === 'ambiguous') && !reviewed)}
         >
           {exclude ? 'Исключить' : 'Провести'}
         </Button>

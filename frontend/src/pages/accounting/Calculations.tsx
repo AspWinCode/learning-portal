@@ -464,10 +464,14 @@ export function Tax({ p, book }: Props) {
         Источник — строки налогового регистра за год без ПСН. Все суммы в полных рублях. Расчёт показывает
         начисления до зачёта фактических платежей. Проверьте ставку региона.
       </Alert>
-      {(book.closed < 12 || book.issues.length > 0 || !p.accounts.length) && (
+      {(book.closed < 12 ||
+        book.issues.length > 0 ||
+        (!p.accounts.length && !book.feed) ||
+        book.feed?.ready === false) && (
         <Alert severity="warning">
           Предварительные данные. Закрыто месяцев {book.closed} из 12. Расхождений за год {book.issues.length}
-          . {!p.accounts.length && 'Счета журнала не привязаны.'} Перед подачей сверьте полноту года.
+          . {!p.accounts.length && !book.feed && 'Счета журнала не привязаны.'}
+          {book.feed?.ready === false && 'Выписку нужно обновить.'} Перед подачей сверьте полноту года.
         </Alert>
       )}
       <Box sx={grid}>

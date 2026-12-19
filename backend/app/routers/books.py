@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, defer
 from app.database import get_db
 from app.models import AccountingProfile, AccountingTask, BookVoucher, BookPackage, User
 from app.routers.accounting import owner, profile_for
-from app.services import books, book_calc, usn_xml, regimes
+from app.services import books, book_calc, usn_xml, regimes, book_bank
 from app.services.books import require
 from app.services.book_reports import prepare, workbook
 
@@ -65,8 +65,10 @@ def view(
     p = profile_for(db, user, pid)
     rows = books.entries(db, p)
     current = books.active(rows)
-    issues = books.differences(rows, books.sources(db, p))
+    bank = books.sources(db, p)
+    issues = books.differences(rows, bank)
     return dict(
+        feed=book_bank.overview(db, p, rows, bank, issues),
         calculations=book_calc.history(rows),
         accounts=books.ACCOUNTS,
         tax_codes=books.TAX,
@@ -181,7 +183,9 @@ def registers(
     require(first <= last, "Проверьте границы периода")
     p = profile_for(db, user, pid)
     rows = books.entries(db, p)
-    content = workbook(p, rows, books.differences(rows, books.sources(db, p)), first, last)
+    content = workbook(
+        p, rows, books.differences(rows, books.sources(db, p)), first, last, feed=book_bank.feed_for(db, p)
+    )
     return download(content, f"registers-{pid}-{p.year}-{first}-{last}.xlsx")
 
 
@@ -271,6 +275,7 @@ def usn(pid: int, data: usn_xml.Return, response: Response, db: Session = Depend
     p = profile_for(db, user, pid, True)
     rows = books.entries(db, p)
     require(not books.differences(rows, books.sources(db, p)), "Сначала устраните расхождения с журналом")
+    require(book_bank.ready(db, p), "Сначала обновите выписку Точки", 409)
     name, content = usn_xml.declaration(p, rows, data)
     response.headers["Cache-Control"] = "no-store"
     return dict(name=name, content=base64.b64encode(content).decode(), draft=books.closed_month(rows) != 12)
@@ -283,3 +288,63 @@ def regime_calculation(
     p = profile_for(db, user, pid)
     response.headers["Cache-Control"] = "no-store"
     return regimes.calculate(p, books.entries(db, p), data)
+
+
+class BankBatch(books.Strict):
+    revision: int
+    version: int
+    category: Literal["linked", "fee"]
+    ids: list[int] = Field(min_length=1, max_length=100)
+    confirmed: bool
+
+
+@router.post("/profiles/{pid}/bank-batch")
+def bank_batch(pid: int, data: BankBatch, db: Session = Depends(get_db), user: User = Depends(owner)):
+    from uuid import uuid4
+    from decimal import Decimal
+
+    p = profile_for(db, user, pid, True)
+    feed = book_bank.feed_for(db, p)
+    rows = books.entries(db, p)
+    require(
+        feed
+        and book_bank.ready(db, p)
+        and data.confirmed
+        and feed.revision == data.revision
+        and version(rows) == data.version,
+        "Сверьте актуальную выписку и обновите данные.",
+        409,
+    )
+    require(len(set(data.ids)) == len(data.ids), "Повтор в списке операций")
+    income = data.category == "linked"
+    require(
+        p.settings["regime"] in ("osno", "net", "usn", "ausn")
+        and not p.settings["patents"]
+        and p.settings["entity"] == "ip",
+        "Проведите операцию индивидуально",
+    )
+    bank = {s["id"]: s for s in book_bank.sources(db, p)}
+    for sid in data.ids:
+        s = bank.get(sid)
+        require(s and s["category"] == data.category and not s["own"], "Проверьте выбранные строки")
+        require(not income or s["party"], "Уточните контрагента индивидуально")
+        tax = "income" if income else ("expense" if p.settings["regime"] in ("osno", "net") else "none")
+        doc = books.Document(
+            key=uuid4(),
+            day=s["day"],
+            number=f"Точка № {-sid}",
+            memo="Расчёты с клиентами" if income else "Комиссия банка",
+            source_id=sid,
+            party=s["party"],
+            lines=[
+                dict(
+                    debit="51" if income else "91.02",
+                    credit="62" if income else "51",
+                    amount=Decimal(s["cents"]) / 100,
+                    tax=tax,
+                )
+            ],
+        )
+        rows.append(books.post(db, p, user.id, doc, rows, bank_rows=[s]))
+    db.commit()
+    return {"posted": len(data.ids)}

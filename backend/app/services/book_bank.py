@@ -252,12 +252,20 @@ def feed_for(db, p):
 
 
 def sources(db, p):
+    from app.services.book_categories import suggestion
+
     feed = feed_for(db, p)
     if not feed:
         return []
     # Negative IDs keep bank rows disjoint from positive finance transaction IDs.
     return [
-        dict(id=-r.id, account="Точка •" + feed.mask, duplicate=None, **r.data)
+        dict(
+            id=-r.id,
+            account="Точка •" + feed.mask,
+            duplicate=None,
+            **r.data,
+            **suggestion(r.data, p.settings["entity"]),
+        )
         for r in db.query(BookMovement).filter_by(profile_id=p.id).order_by(BookMovement.id.desc())
     ]
 

@@ -39,6 +39,8 @@ export type Feed = {
 };
 export type BankItem = {
   category?: string;
+  label?: string;
+  reason?: string;
   reference?: string;
   id: number;
   day: string;

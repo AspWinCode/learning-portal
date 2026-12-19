@@ -238,7 +238,19 @@ def workbook(p, rows, issues, first, last, task=None, feed=None):
     )
     table(
         "Сверка за год",
-        ["ID", "Дата", "Контрагент", "Сумма", "Состояние", "Счёт", "Направление", "Назначение", "Операция в банке"],
+        [
+            "ID",
+            "Дата",
+            "Контрагент",
+            "Сумма",
+            "Состояние",
+            "Счёт",
+            "Направление",
+            "Назначение",
+            "Операция в банке",
+            "Автокатегория",
+            "Основание",
+        ],
         [
             [
                 s["id"],
@@ -250,6 +262,8 @@ def workbook(p, rows, issues, first, last, task=None, feed=None):
                 {"income": "Поступление", "expense": "Списание"}.get(s.get("direction"), "Перевод"),
                 s.get("description"),
                 s.get("reference"),
+                s.get("label"),
+                s.get("reason"),
             ]
             for s in issues
         ],

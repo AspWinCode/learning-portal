@@ -175,8 +175,8 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
   const issues =
     book?.issues.filter(
       (s) =>
-        (!category || s.category === category) &&
-        matches([s.id, s.description, s.party, s.account, s.reference, s.day]),
+        (!category || s.category === category || s.label === category) &&
+        matches([s.id, s.label || '', s.description, s.party, s.account, s.reference, s.day]),
     ) || [];
   const detail = book?.detail.filter((v) => matches(v)) || [];
   const tax = book?.tax.filter((v) => matches(v)) || [];
@@ -502,6 +502,33 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
                 Сверяйте с выпиской и первичкой. Исключайте только с основанием. Зачисления учеников не
                 меняются.
               </Alert>
+              {book.feed && (
+                <Stack spacing={1}>
+                  <Typography fontWeight={600}>Автокатегории по контрагенту и назначению</Typography>
+                  <Typography variant="body2">
+                    Подсказки по несверенным операциям за год. Выбор категории меняет только фильтр, проводки
+                    и налоги остаются без изменений.
+                  </Typography>
+                  <Stack direction="row" flexWrap="wrap" gap={1}>
+                    <Chip
+                      label="Все"
+                      variant={category ? 'outlined' : 'filled'}
+                      onClick={() => setCategory('')}
+                    />
+                    {Array.from(new Set(book.issues.map((x) => x.label).filter(Boolean)))
+                      .sort()
+                      .map((label) => (
+                        <Chip
+                          key={label}
+                          sx={{ maxWidth: '100%' }}
+                          color={category === label ? 'primary' : 'default'}
+                          label={label + ' · ' + book.issues.filter((x) => x.label === label).length}
+                          onClick={() => setCategory(category === label ? '' : label || '')}
+                        />
+                      ))}
+                  </Stack>
+                </Stack>
+              )}
               <Batch key={category} items={issues} p={p} book={book} category={category} done={reload} />
               {!issues.length && (
                 <Typography>
@@ -524,6 +551,11 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
                   </Stack>
                   <Typography fontWeight={700}>{s.party || 'Контрагент не указан'}</Typography>
                   <Typography variant="body2">{s.description}</Typography>
+                  {s.label && (
+                    <Typography variant="body2" color="text.secondary">
+                      <b>{s.label}</b> · {s.reason}
+                    </Typography>
+                  )}
                   {s.category && (
                     <Chip
                       size="small"

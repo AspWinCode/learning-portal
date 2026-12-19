@@ -139,6 +139,7 @@ def save(db, p, account, records, end, started):
         return 0
     mark_applied(db, account, records)
     prior = {r.transaction_key: r for r in db.query(BookMovement).filter_by(profile_id=p.id)}
+    new_rows = []
     added = 0
     changed = False
     for tx, (pid, data) in records.items():
@@ -154,7 +155,8 @@ def save(db, p, account, records, end, started):
                 row.data = data
                 changed = True
         else:
-            db.add(BookMovement(profile_id=p.id, transaction_key=tk, payment_key=pk, data=data))
+            new_rows.append(BookMovement(profile_id=p.id, transaction_key=tk, payment_key=pk, data=data))
+            db.add(new_rows[-1])
             added += 1
     check(not prior, "missing")
     if added or changed or not feed.checked:
@@ -164,6 +166,10 @@ def save(db, p, account, records, end, started):
     feed.checked = datetime.now(timezone.utc)
     feed.through = end
     db.flush()
+    if feed.rules and new_rows:
+        from app.services import book_rules
+
+        book_rules.apply(db, p, feed, {r.id for r in new_rows})
     return added
 
 
@@ -285,6 +291,7 @@ def overview(db, p, rows, sources, issues):
         return None
     status = dict(
         mask=f.mask,
+        rules=f.rules or [],
         checked=f.checked,
         attempted=f.attempted,
         through=f.through,

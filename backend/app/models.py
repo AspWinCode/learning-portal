@@ -5365,6 +5365,7 @@ class BookFeed(Base):
     identity = Column(String(64), nullable=False, unique=True)
     mask = Column(String(4), nullable=False)
     checked = Column(DateTime(timezone=True))
+    rules = Column(JSON)
     attempted = Column(DateTime(timezone=True))
     error = Column(String(32))
     through = Column(Date)

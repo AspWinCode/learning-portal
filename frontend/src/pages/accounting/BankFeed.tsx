@@ -150,24 +150,21 @@ export function Batch({
     [busy, lock] = useState(false),
     [error, fail] = useState(''),
     [ok, check] = useState(false);
+  const [remember, saveRule] = useState(false);
   const income = category === 'linked';
+  const [single, onlyFirst] = useState(false);
   const available = items
     .filter(
       (s) =>
         s.id < 0 &&
         s.issue === 'new' &&
         s.category === category &&
+        s.label !== 'Возвраты и отмены' &&
         Number(s.day.slice(5, 7)) > book.closed &&
         (!income || s.party),
     )
-    .slice(0, 40);
-  if (
-    !book.feed?.ready ||
-    p.entity !== 'ip' ||
-    p.patents.length ||
-    !['linked', 'fee'].includes(category) ||
-    !available.length
-  )
+    .slice(0, single && open ? 1 : 40);
+  if (!book.feed?.ready || p.patents.length || !['linked', 'fee'].includes(category) || !available.length)
     return null;
   async function post() {
     lock(true);
@@ -176,6 +173,8 @@ export function Batch({
       await api.post('/accounting/profiles/' + p.id + '/bank-batch', {
         ids: available.map((i) => i.id),
         confirmed: ok,
+        remember,
+        profile_revision: p.revision,
         version: book.version,
         revision: book.feed?.revision,
         category,
@@ -194,6 +193,8 @@ export function Batch({
         variant="outlined"
         onClick={() => {
           check(false);
+          saveRule(false);
+          onlyFirst(false);
           fail('');
           show(true);
         }}
@@ -210,12 +211,33 @@ export function Batch({
             <Alert severity="warning">
               Проверяйте каждую строку. Подтверждение создаст отдельные проводки по всем показанным операциям.{' '}
               {income
-                ? 'Суммы будут учтены как доход. Исключите авансы с другим порядком учёта, возвраты и суммы с НДС.'
+                ? 'Суммы будут учтены как доход. Исключите целевые поступления, авансы с другим порядком учёта, возвраты и суммы с НДС.'
                 : p.regime === 'osno' || p.regime === 'net'
                   ? 'Суммы будут признаны налоговыми расходами.'
                   : 'Операции останутся вне налогового регистра.'}{' '}
               Если есть сомнения, закройте окно и проведите строки по отдельности.
             </Alert>
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={single}
+                  disabled={busy}
+                  onChange={(_, v) => {
+                    onlyFirst(v);
+                    check(false);
+                  }}
+                />
+              }
+              label="Провести только первую строку"
+            />
+            {available[0].party &&
+              available[0].description &&
+              (income || ['Комиссии за чеки', 'Комиссии за переводы'].includes(available[0].label || '')) && (
+                <FormControlLabel
+                  control={<Checkbox checked={remember} disabled={busy} onChange={(_, v) => saveRule(v)} />}
+                  label={`Запомнить первую строку как правило до конца года. Проводить новые операции автоматически с тем же налоговым учётом для «${available[0].party}» до ${cash(available[0].cents)} включительно · ${income ? 'только при однозначном зачислении и совпадении назначения' : available[0].label}. Подтверждаю условия для будущих операций.`}
+                />
+              )}
             {available.map((s) => (
               <Box key={s.id} sx={{ overflowWrap: 'anywhere' }}>
                 <b>

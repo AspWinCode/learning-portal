@@ -23,6 +23,7 @@ export type Voucher = {
   created_at: string;
 };
 export type Feed = {
+  rules?: { match: string[]; limit: number; revision: number; sample: number }[];
   mask: string;
   checked: string | null;
   through: string | null;
@@ -62,6 +63,14 @@ export type Calculation = {
   results: Record<string, string>;
 };
 export type Book = {
+  drafts: {
+    title: string;
+    id: number;
+    period: string;
+    blocks: string[];
+    values: Record<string, number>;
+    check: string;
+  }[];
   feed?: Feed | null;
   calculations: Calculation[];
   accounts: Record<string, string>;

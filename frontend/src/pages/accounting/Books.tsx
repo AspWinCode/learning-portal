@@ -307,6 +307,75 @@ export function Books({ profile: p, today }: { profile: Profile; today: string }
       {error && <Alert severity="error">{error}</Alert>}
       {book && (
         <>
+          {!!book.feed?.rules?.length && (
+            <Paper variant="outlined" sx={{ p: 2 }}>
+              <Typography fontWeight={700}>Правила для новых операций</Typography>
+              {book.feed.rules.map((r) => (
+                <Typography key={r.sample} sx={{ overflowWrap: 'anywhere' }}>
+                  {r.match.slice(0, 2).join(' · ')} · до {cash(r.limit)} · образец №{Math.abs(r.sample)}{' '}
+                  {r.revision !== p.revision ? '· приостановлено после изменения профиля' : ''}
+                </Typography>
+              ))}
+              <Typography variant="caption">
+                После сторно образца или при ручных проводках операция остаётся на сверке.
+              </Typography>
+              <Button
+                onClick={async () => {
+                  try {
+                    await api.post(url + '/disable-rules', null, {
+                      params: { revision: book.feed?.revision },
+                    });
+                    reload();
+                  } catch (e) {
+                    setError(errorText(e));
+                  }
+                }}
+              >
+                Отключить все правила
+              </Button>
+            </Paper>
+          )}
+          {tab === 0 && !!book.drafts?.length && (
+            <Paper variant="outlined" sx={{ p: 2 }}>
+              <Typography variant="h6">Готовность отчётов · {p.year}</Typography>
+              <Typography variant="body2" color="text.secondary">
+                Черновики по регистрам. До сверки нули не подтверждают отсутствие обязательств. Подпись и
+                отправка в кабинете ведомства.
+              </Typography>
+              {book.drafts.map((d) => (
+                <Box component="details" key={d.id} sx={{ py: 1, borderBottom: 1, borderColor: 'divider' }}>
+                  <Box component="summary" sx={{ cursor: 'pointer', fontWeight: 600 }}>
+                    {d.title} · {d.period} ·{' '}
+                    {d.blocks.length ? 'Требует действий (' + d.blocks.length + ')' : 'К ручной проверке'}
+                  </Box>
+                  <Stack spacing={1} sx={{ pt: 1 }}>
+                    {d.blocks.length > 0 && <Alert severity="warning">{d.blocks.join(' · ')}</Alert>}
+                    {Object.entries(d.values).map(([k, v]) => (
+                      <Typography key={k}>
+                        {k} · <b>{cash(v)}</b>
+                      </Typography>
+                    ))}
+                    <Typography>{d.check}</Typography>
+                    <Button
+                      onClick={async () => {
+                        try {
+                          const result = await api.post('/accounting/tasks/' + d.id + '/packages');
+                          const file = await api.get('/accounting/packages/' + result.data.id, {
+                            responseType: 'blob',
+                          });
+                          download(file.data, 'draft-' + d.id + '.xlsx');
+                        } catch (e) {
+                          setError(errorText(e));
+                        }
+                      }}
+                    >
+                      Скачать черновик XLSX
+                    </Button>
+                  </Stack>
+                </Box>
+              ))}
+            </Paper>
+          )}
           {book.feed && [0, 1, 10].includes(tab) && (
             <BankFeed
               feed={book.feed}

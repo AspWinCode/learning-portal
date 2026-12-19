@@ -67,7 +67,19 @@ def view(
     current = books.active(rows)
     bank = books.sources(db, p)
     issues = books.differences(rows, bank)
+    from app.services.book_drafts import draft
+
+    feed = book_bank.feed_for(db, p)
+    tasks = (
+        db.query(AccountingTask)
+        .filter_by(profile_id=p.id, active=True, kind="report")
+        .order_by(AccountingTask.due)
+        .all()
+    )
+    from app.services.accounting import CLOSED
+
     return dict(
+        drafts=[draft(p, rows, issues, feed, t) for t in tasks if t.state not in (*CLOSED, "sent")],
         feed=book_bank.overview(db, p, rows, bank, issues),
         calculations=book_calc.history(rows),
         accounts=books.ACCOUNTS,
@@ -225,7 +237,7 @@ def versions(task_id: int, db: Session = Depends(get_db), user: User = Depends(o
 def generate(task_id: int, db: Session = Depends(get_db), user: User = Depends(owner)):
     task, p = task_for(db, user, task_id, True)
     rows = books.entries(db, p)
-    require(rows, "Сначала внесите первичные документы и остатки в разделе «Учёт».")
+    require(rows or book_bank.feed_for(db, p), "Сначала внесите первичные документы и остатки в разделе «Учёт».")
     issues = books.differences(rows, books.sources(db, p))
     r = prepare(db, p, task, user.id, rows, issues)
     result = snapshot(r)
@@ -291,6 +303,8 @@ def regime_calculation(
 
 
 class BankBatch(books.Strict):
+    remember: bool = False
+    profile_revision: int | None = None
     revision: int
     version: int
     category: Literal["linked", "fee"]
@@ -300,8 +314,7 @@ class BankBatch(books.Strict):
 
 @router.post("/profiles/{pid}/bank-batch")
 def bank_batch(pid: int, data: BankBatch, db: Session = Depends(get_db), user: User = Depends(owner)):
-    from uuid import uuid4
-    from decimal import Decimal
+    from app.services import book_rules
 
     p = profile_for(db, user, pid, True)
     feed = book_bank.feed_for(db, p)
@@ -318,33 +331,30 @@ def bank_batch(pid: int, data: BankBatch, db: Session = Depends(get_db), user: U
     require(len(set(data.ids)) == len(data.ids), "Повтор в списке операций")
     income = data.category == "linked"
     require(
-        p.settings["regime"] in ("osno", "net", "usn", "ausn")
-        and not p.settings["patents"]
-        and p.settings["entity"] == "ip",
+        p.settings["regime"] in ("osno", "net", "usn", "ausn") and not p.settings["patents"],
         "Проведите операцию индивидуально",
     )
     bank = {s["id"]: s for s in book_bank.sources(db, p)}
     for sid in data.ids:
         s = bank.get(sid)
         require(s and s["category"] == data.category and not s["own"], "Проверьте выбранные строки")
+        require(not income or book_rules.client_payment(s), "Сверьте назначение платежа отдельно")
+        require(s["label"] != "Возвраты и отмены", "Возврат проведите отдельно")
         require(not income or s["party"], "Уточните контрагента индивидуально")
-        tax = "income" if income else ("expense" if p.settings["regime"] in ("osno", "net") else "none")
-        doc = books.Document(
-            key=uuid4(),
-            day=s["day"],
-            number=f"Точка № {-sid}",
-            memo="Расчёты с клиентами" if income else "Комиссия банка",
-            source_id=sid,
-            party=s["party"],
-            lines=[
-                dict(
-                    debit="51" if income else "91.02",
-                    credit="62" if income else "51",
-                    amount=Decimal(s["cents"]) / 100,
-                    tax=tax,
-                )
-            ],
-        )
-        rows.append(books.post(db, p, user.id, doc, rows, bank_rows=[s]))
+        book_rules.post(db, p, rows, s)
+    if data.remember:
+        require(data.profile_revision == p.revision, "Обновите профиль и выберите один образец", 409)
+        book_rules.remember(feed, p, bank[data.ids[0]])
     db.commit()
     return {"posted": len(data.ids)}
+
+
+@router.post("/profiles/{pid}/disable-rules")
+def disable_rules(pid: int, revision: int, db: Session = Depends(get_db), user: User = Depends(owner)):
+    p = profile_for(db, user, pid, True)
+    feed = book_bank.feed_for(db, p)
+    require(feed and feed.revision == revision, "Обновите выписку", 409)
+    feed.rules = []
+    feed.revision += 1
+    db.commit()
+    return {"ok": True}

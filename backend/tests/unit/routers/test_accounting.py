@@ -675,7 +675,8 @@ def test_bank_safe_import(portal, monkeypatch):
         paymentId="p3",
         creditDebitIndicator="Debit",
         Amount=dict(amount="100", currency="RUB"),
-        description="Комиссия за платеж",
+        description="Комиссия за перевод",
+        CreditorParty={"name": "Банк"},
     )
     statement = dict(
         accountId=account,
@@ -738,6 +739,40 @@ def test_bank_safe_import(portal, monkeypatch):
         assert db.query(BookMovement).count() == 3
         assert db.get(BankTransaction, 1).status == "applied"
         assert db.query(FinanceTransaction).count() == 0
+    statement.update(endDateBalance=3900)
+    assert sync.sync_one(1, session, directory) == 0
+    data = c.get("profiles/1/book").json()
+    assert data["drafts"] and all(d["blocks"] for d in data["drafts"])
+    sid = next(i["id"] for i in data["issues"] if i["category"] == "fee")
+    rule = dict(
+        revision=data["feed"]["revision"],
+        version=data["version"],
+        category="fee",
+        ids=[sid],
+        confirmed=True,
+        remember=True,
+        profile_revision=1,
+    )
+    c.post("profiles/1/bank-batch", json=rule).raise_for_status()
+    statement["Transaction"].extend(
+        [
+            dict(fee, transactionId="s4", paymentId="p4"),
+            dict(fee, transactionId="s5", paymentId="p5", CreditorParty={"name": "Другой"}),
+        ]
+    )
+    statement.update(endDateBalance=3700)
+    assert sync.sync_one(1, session, directory) == 2
+    assert sync.sync_one(1, session, directory) == 0
+    data = c.get("profiles/1/book").json()
+    assert len(data["documents"]) == 3 and len(data["issues"]) == 2
+    c.post("profiles/1/disable-rules", params={"revision": data["feed"]["revision"]}).raise_for_status()
+    statement["Transaction"].append(dict(fee, transactionId="s6", paymentId="p6"))
+    statement.update(endDateBalance=3600)
+    assert sync.sync_one(1, session, directory) == 1
+    assert len(c.get("profiles/1/book").json()["documents"]) == 3
+    with session() as db:
+        assert db.get(BankTransaction, 1).status == "applied"
+        assert db.query(FinanceTransaction).count() == 0
     user.id = 2
     assert c.get("profiles/1/book").status_code == 404
     assert c.post("profiles/1/bank-batch", json=args).status_code == 404
@@ -763,3 +798,16 @@ def test_bank_reject_wrong_taxpayer():
                 ],
             ),
         )
+
+
+@pytest.mark.parametrize("entity,code", [("ooo", "books"), ("ano", "minjust"), ("ip", "ndfl")])
+def test_draft_readiness(portal, entity, code):
+    c, _, session = portal
+    c.post("profiles", json=dict(IP, regime="osno") if entity == "ip" else dict(ORG, entity=entity)).raise_for_status()
+    from app.models import AccountingTask
+
+    with session() as db:
+        tid = db.query(AccountingTask).filter_by(code=code).one().id
+    draft = next(d for d in c.get("profiles/1/book").json()["drafts"] if tid == d["id"])
+    assert draft["blocks"] and draft["values"]
+    assert not c.get("profiles/1/book").json()["documents"]

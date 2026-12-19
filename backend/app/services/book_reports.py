@@ -118,6 +118,25 @@ def workbook(p, rows, issues, first, last, task=None, feed=None):
                 "Данные предварительные. Проверьте незакрытые месяцы, входящие остатки, первичку и все неразобранные операции.",
             ]
         )
+    if task:
+        from app.services.book_drafts import draft
+
+        form = draft(p, rows, issues, feed, task)
+        checks.extend([["Блокировка", note] for note in form["blocks"]])
+        checks.append(["Ручная проверка", form["check"]])
+        table(
+            "Черновик отчёта",
+            ["Показатель", "Значение", "Сумма, руб."],
+            [
+                ["Плательщик", settings.get("legal_name") or settings["name"], None],
+                ["ИНН", p.inn, None],
+                ["Отчёт", task.title, None],
+                ["Период", form["period"], None],
+                ["Статус", "Предварительно" if form["blocks"] else "К ручной проверке", None],
+            ]
+            + [[k, "По регистрам", v] for k, v in form["values"].items()],
+            [3],
+        )
     table("Проверка", ["Показатель", "Пояснение"], checks)
     cols = ["Начало Дт", "Начало Кт", "Оборот Дт", "Оборот Кт", "Конец Дт", "Конец Кт"]
     trial = data["trial"]
@@ -310,8 +329,8 @@ def prepare(db, p, task, author, rows, issues):
 
     feed = feed_for(db, p)
     payload = [
-        3,
-        [feed.revision, feed.error] if feed else None,
+        4,
+        [feed.revision, feed.error, str(feed.through)] if feed else None,
         p.revision,
         task.title,
         task.due.isoformat(),
@@ -347,7 +366,10 @@ def prepare_due(db, p):
         return 0
     rows = entries(db, p)
     if not rows:
-        return 0
+        from app.services.book_bank import feed_for
+
+        if not feed_for(db, p):
+            return 0
     issues = differences(rows, sources(db, p))
     for task in tasks:
         prepare(db, p, task, p.owner_id, rows, issues)

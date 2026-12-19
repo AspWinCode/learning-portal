@@ -8,7 +8,7 @@ from decimal import Decimal
 from io import StringIO, BytesIO
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -871,7 +871,7 @@ async def delete_finance_article(
 @router.get("/budget", response_model=List[BudgetEntryResponse])
 async def list_budget_entries(
     target_id: int = Query(...),
-    period: str = Query(..., min_length=7, max_length=7),
+    period: str = Query(..., pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(auth.get_current_active_user),
 ) -> List[BudgetEntryResponse]:
@@ -902,7 +902,12 @@ async def list_budget_entries(
                 FinanceArticle.id.label("article_id"),
                 FinanceArticle.name.label("article_name"),
                 FinanceArticle.is_active.label("article_active"),
-                func.sum(FinanceTransaction.amount).label("total"),
+                # Bank debits are stored negative while some manual expenses are
+                # positive. A budget needs gross outflow, not their signed net.
+                func.sum(case(
+                    (FinanceTransaction.direction == FinanceTransactionDirection.EXPENSE, func.abs(FinanceTransaction.amount)),
+                    else_=FinanceTransaction.amount,
+                )).label("total"),
             )
             .join(FinanceArticle, FinanceArticle.id == FinanceTransaction.article_id)
             .filter(

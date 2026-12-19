@@ -273,12 +273,12 @@ class FinanceModelTemplateResponse(BaseModel):
 
 class BudgetEntryUpsert(BaseModel):
     article_id: int
-    amount_plan: float
+    amount_plan: float = Field(ge=0, allow_inf_nan=False)
 
 
 class BudgetSaveRequest(BaseModel):
     target_id: int
-    period: str
+    period: str = Field(pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$")
     entries: List[BudgetEntryUpsert]
 
 

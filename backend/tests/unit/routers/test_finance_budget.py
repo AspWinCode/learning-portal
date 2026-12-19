@@ -73,7 +73,7 @@ def test_budget_read_reports_actuals_without_creating_plans(budget_api):
             BudgetEntry(id=102, target_id=TARGET, article_id=16, period=PERIOD, amount_plan=0),
             tx(1200, 11),
             tx(500, 12, when=(2026, 12, 1)),
-            tx(400, 12),
+            tx(-400, 12),  # Signed bank debit must add to positive manual spending.
             tx(4200, 13, direction="income"),
             tx(100, 14),  # Archived, no stored plan.
             tx(20, 12, when=(2026, 11, 30)),
@@ -120,3 +120,16 @@ def test_virtual_row_becomes_saved_plan_after_put(budget_api):
     assert row["has_plan"]
     assert row["amount_plan"] == 900
     assert row["amount_fact"] == 500
+
+
+def test_budget_rejects_negative_limit_and_invalid_month_without_writing(budget_api):
+    client, engine = budget_api
+    negative = client.put(
+        "/api/finance/budget",
+        json={"target_id": TARGET, "period": PERIOD, "entries": [{"article_id": 11, "amount_plan": -5}]},
+    )
+    assert negative.status_code == 422
+    invalid_date = client.get("/api/finance/budget", params={"target_id": TARGET, "period": "2026-99"})
+    assert invalid_date.status_code == 422
+    with Session(engine) as db:
+        assert db.query(BudgetEntry).count() == 0

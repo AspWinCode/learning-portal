@@ -50,19 +50,18 @@ import {
   PersonAddAlt,
   PersonOff,
   Refresh,
-  Save,
   Sync,
   TableChart,
   TableRows,
 } from '@mui/icons-material';
 import Layout from '../components/Layout';
 import FinanceCommandCenter from '../components/FinanceCommandCenter';
+import FinanceMonthlyBudget from '../components/FinanceMonthlyBudget';
 import FinanceJournalReview, { reviewKind } from '../components/FinanceJournalReview';
 import { useAuth } from '../contexts/AuthContext';
 import { hasPermission } from '../utils/permissions';
 import { financeApi, studentsApi } from '../services/api';
 import type {
-  BudgetEntry,
   DashboardWidgetComputed,
   FinanceArticle,
   FinanceArticleTreeItem,
@@ -199,8 +198,6 @@ const FinanceOverviewPageContent: React.FC = () => {
   const [allArticles, setAllArticles] = useState<FinanceArticle[]>([]);
   const [metrics, setMetrics] = useState<MetricDefinition[]>([]);
   const [widgets, setWidgets] = useState<DashboardWidgetComputed[]>([]);
-  const [budget, setBudget] = useState<BudgetEntry[]>([]);
-  const [loadedBudgetKey, setLoadedBudgetKey] = useState<string | null>(null);
   const modelDataRequest = useRef(0);
   const [period, setPeriod] = useState(currentMonth());
 
@@ -338,15 +335,6 @@ const FinanceOverviewPageContent: React.FC = () => {
     },
     [allArticles]
   );
-  const budgetMap = useMemo(
-    () => new Map(budget.map((entry) => [entry.article_id, Number(entry.amount_plan || 0)])),
-    [budget]
-  );
-  const budgetArticles = useMemo(
-    () => flatArticles.filter((article) => article.direction === 'income' || article.direction === 'expense'),
-    [flatArticles]
-  );
-
   const loadBase = async () => {
     setLoading(true);
     setError(null);
@@ -378,15 +366,13 @@ const FinanceOverviewPageContent: React.FC = () => {
     const request = ++modelDataRequest.current;
     setError(null);
     try {
-      const [tree, articleList, metricList, budgetList, computedWidgets] = await Promise.all([
+      const [tree, articleList, metricList, computedWidgets] = await Promise.all([
         financeApi.getArticleTree(targetId),
         financeApi.listArticles({ target_id: targetId }),
         financeApi.listMetrics(targetId),
-        financeApi.listBudget({ target_id: targetId, period }),
         financeApi.computeDashboard(period),
       ]);
       if (request !== modelDataRequest.current) return;
-      setLoadedBudgetKey(`${targetId}:${period}`);
       setArticleTree(tree);
       setArticles(articleList);
       // The journal uses the global article list for its dropdowns. Keep the
@@ -397,16 +383,13 @@ const FinanceOverviewPageContent: React.FC = () => {
         ...articleList,
       ]);
       setMetrics(metricList);
-      setBudget(budgetList);
       setWidgets(computedWidgets.filter((widget) => !widget.target_id || widget.target_id === targetId));
     } catch (err: any) {
       if (request !== modelDataRequest.current) return;
-      setLoadedBudgetKey(null);
       setError(err?.response?.data?.detail || err?.message || 'Не удалось загрузить данные финансовой модели');
       setArticleTree([]);
       setArticles([]);
       setMetrics([]);
-      setBudget([]);
       setWidgets([]);
     }
   };
@@ -488,11 +471,9 @@ const FinanceOverviewPageContent: React.FC = () => {
       loadModelData(selectedTargetId);
     } else {
       modelDataRequest.current++;
-      setLoadedBudgetKey(null);
       setArticleTree([]);
       setArticles([]);
       setMetrics([]);
-      setBudget([]);
       setWidgets([]);
     }
   }, [selectedTargetId, period]);
@@ -710,45 +691,6 @@ const FinanceOverviewPageContent: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
-
-  const saveBudget = async () => {
-    if (!selectedTargetId || loadedBudgetKey !== `${selectedTargetId}:${period}`) return;
-    const request = modelDataRequest.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const availableIds = new Set(budgetArticles.map((article) => article.id));
-      const entries = budget.filter((entry) => availableIds.has(entry.article_id) && entry.has_plan !== false)
-        .map((entry) => ({ article_id: entry.article_id, amount_plan: entry.amount_plan }));
-      const saved = await financeApi.saveBudget({ target_id: selectedTargetId, period, entries });
-      if (request === modelDataRequest.current) setBudget(saved);
-      setMessage('Бюджет сохранен');
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || err?.message || 'Не удалось сохранить бюджет');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const setBudgetAmount = (articleId: number, amount: number) => {
-    setBudget((prev) => {
-      const existing = prev.find((entry) => entry.article_id === articleId);
-      if (existing) {
-        return prev.map((entry) => (entry.article_id === articleId ? { ...entry, amount_plan: amount, has_plan: true } : entry));
-      }
-      return [
-        ...prev,
-        {
-          id: -articleId,
-          target_id: selectedTargetId || 0,
-          article_id: articleId,
-          period,
-          amount_plan: amount,
-          has_plan: true,
-        },
-      ];
-    });
   };
 
   const manualArticlesFor = (target: number | '', direction: 'income' | 'expense' | 'transfer') =>
@@ -1362,115 +1304,6 @@ const FinanceOverviewPageContent: React.FC = () => {
       </Table>
     </Paper>
   );
-
-  const renderBudget = () => {
-    if (selectedTargetId && loadedBudgetKey !== `${selectedTargetId}:${period}`) {
-      return <Alert severity="info">Бюджет выбранного проекта ещё не загружен.</Alert>;
-    }
-    // factMap: article_id → amount_fact из последнего загруженного budget
-    const factMap = new Map<number, number>(
-      budget.map((entry) => [entry.article_id, entry.amount_fact ?? 0])
-    );
-    const plannedIds = new Set(budget.filter((entry) => entry.has_plan !== false).map((entry) => entry.article_id));
-
-    const incomePlan = budgetArticles
-      .filter((a) => a.direction === 'income')
-      .reduce((sum, a) => sum + (budgetMap.get(a.id) || 0), 0);
-    const expensePlan = budgetArticles
-      .filter((a) => a.direction === 'expense')
-      .reduce((sum, a) => sum + (budgetMap.get(a.id) || 0), 0);
-    const incomeFact = budgetArticles
-      .filter((a) => a.direction === 'income')
-      .reduce((sum, a) => sum + (factMap.get(a.id) || 0), 0);
-    const expenseFact = budgetArticles
-      .filter((a) => a.direction === 'expense')
-      .reduce((sum, a) => sum + (factMap.get(a.id) || 0), 0);
-
-    return (
-      <Paper variant="outlined" sx={{ p: 2, borderRadius: 1 }}>
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} justifyContent="space-between" sx={{ mb: 1.5 }}>
-          <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
-            <Typography variant="h6">Бюджет</Typography>
-            {selectedModel && <Chip size="small" label={selectedModel.target_name || selectedModel.name} />}
-            <Typography variant="body2" color="success.main">
-              Доход: план {money(incomePlan)} / факт {money(incomeFact)}
-            </Typography>
-            <Typography variant="body2" color="error.main">
-              Расход: план {money(expensePlan)} / факт {money(expenseFact)}
-            </Typography>
-            <Typography variant="body2">
-              Итог: план {money(incomePlan - expensePlan)} / факт {money(incomeFact - expenseFact)}
-            </Typography>
-          </Stack>
-          <Button startIcon={<Save />} variant="contained" onClick={saveBudget} disabled={!selectedTargetId}>
-            Сохранить бюджет
-          </Button>
-        </Stack>
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>Статья</TableCell>
-              <TableCell>Тип</TableCell>
-              <TableCell align="right">План</TableCell>
-              <TableCell align="right">Факт</TableCell>
-              <TableCell align="right">Отклонение</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {budgetArticles.map((article) => {
-              const plan = budgetMap.get(article.id) ?? 0;
-              const hasPlan = plannedIds.has(article.id);
-              const fact = factMap.get(article.id) ?? 0;
-              const diff = fact - plan;
-              // Для доходов: перевыполнение (факт > план) — хорошо (зелёный)
-              // Для расходов: перевыполнение (факт > план) — плохо (красный)
-              const diffColor =
-                diff === 0
-                  ? 'text.secondary'
-                  : article.direction === 'income'
-                  ? diff > 0 ? 'success.main' : 'error.main'
-                  : diff > 0 ? 'error.main' : 'success.main';
-
-              return (
-                <TableRow key={article.id}>
-                  <TableCell sx={{ pl: 2 + article.level * 3 }}>{article.name}</TableCell>
-                  <TableCell>{directionLabel(article.direction)}</TableCell>
-                  <TableCell align="right">
-                    <TextField
-                      size="small"
-                      type="number"
-                      value={hasPlan ? plan : ''}
-                      placeholder="Нет плана"
-                      onChange={(event) => setBudgetAmount(article.id, Number(event.target.value || 0))}
-                      inputProps={{ min: 0, step: 0.01, style: { textAlign: 'right' } }}
-                      sx={{ width: 140 }}
-                    />
-                  </TableCell>
-                  <TableCell align="right">
-                    <Typography variant="body2" sx={{ fontWeight: fact > 0 ? 600 : 400 }}>
-                      {money(fact)}
-                    </Typography>
-                  </TableCell>
-                  <TableCell align="right">
-                    <Typography variant="body2" color={diffColor}>
-                      {!hasPlan || diff === 0 ? '—' : (diff > 0 ? '+' : '') + money(diff)}
-                    </Typography>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-            {budgetArticles.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={5} align="center">
-                  В модели пока нет статей.
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </Paper>
-    );
-  };
 
   const renderArticles = () => (
     <Paper variant="outlined" sx={{ p: 2, borderRadius: 1 }}>
@@ -2479,7 +2312,7 @@ const FinanceOverviewPageContent: React.FC = () => {
             Единый журнал, модели, статьи, бюджет и показатели по проектам.
           </Typography>
         </Box>
-        {tab !== 'journal' && renderModelSelector()}
+        {tab !== 'journal' && tab !== 'budget' && renderModelSelector()}
       </Stack>
       )}
 
@@ -2543,7 +2376,20 @@ const FinanceOverviewPageContent: React.FC = () => {
           {tab === 'dashboard' && renderDashboard()}
           {tab === 'models' && renderModels()}
           {tab === 'report' && renderReport()}
-          {tab === 'budget' && renderBudget()}
+          <Box hidden={tab !== 'budget'}>
+            <FinanceMonthlyBudget
+              active={tab === 'budget'}
+              canEdit={canManageFinance}
+              projectId={selectedTargetId || ''}
+              month={period}
+              projects={targets.filter((target) => models.some((model) => model.target_id === target.id))}
+              onProject={(id) => {
+                const model = models.find((item) => item.target_id === id);
+                setSelectedModelId(model?.id || '');
+              }}
+              onMonth={setPeriod}
+            />
+          </Box>
           {tab === 'articles' && renderArticles()}
           {tab === 'journal' && renderJournal()}
           {tab === 'unit' && renderUnitEconomics()}

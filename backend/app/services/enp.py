@@ -89,7 +89,8 @@ def prepare(db, user, tid, data):
     f = bank.feed_for(db, p)
     require(f and bank.ready(db, p), "Проверьте подключение и актуальность выписки", 409)
     try:
-        account = bank.resolve(inn, bank.directory())
+        directory = bank.directory()
+        account = bank.resolve(inn, directory)
     except Exception:
         raise HTTPException(503, "Не удалось проверить счёт Точки") from None
     require(bank.key(p.year, inn, account) == f.identity, "Счёт изменился", 409)
@@ -102,11 +103,12 @@ def prepare(db, user, tid, data):
             not (
                 prev.get("status") in ("unknown", "bank")
                 and prev.get("cents") == cents
-                and (prev.get("day") == day or prev.get("status") == "unknown")
+                and (prev.get("phase") not in TERMINAL or day in (prev.get("day"), prev.get("paid_seen")))
             ),
             "Возможный повтор ЕНП. Проверьте Точку",
             409,
         )
+    check_queue(directory, account, payload)
     snapshot = dict(
         cents=cents,
         day=day,
@@ -143,14 +145,16 @@ def prepare(db, user, tid, data):
         )
     )
     db.commit()
+    rid = None
     try:
         result = bank.bank._api_request("POST", "payment/v1.0/for-sign", body={"Data": payload})
-        status = "bank" if result.get("Data", {}).get("redirectURL") else "unknown"
+        rid = request_id(result.get("Data", {}).get("requestId"))
+        status = "bank" if rid or result.get("Data", {}).get("redirectURL") else "unknown"
     except Exception as exc:
         status = "denied" if str(exc).startswith("Точка API POST payment/v1.0/for-sign: 403 ") else "unknown"
     if status != "unknown":
         t = db.query(AccountingTask).filter_by(id=tid).with_for_update().populate_existing().one()
-        t.enp = dict(t.enp, status=status)
+        t.enp = dict(t.enp, status=status, request_id=rid)
         t.revision += 1
         db.add(
             AccountingEvent(
@@ -163,3 +167,97 @@ def prepare(db, user, tid, data):
         )
         db.commit()
     return dict(status=status)
+
+
+# Read-only reconciliation. Never infer payment from a disappearing draft.
+TERMINAL = {"Paid", "Canceled", "Rejected"}
+LABELS = {
+    "WaitingForCreate": "Ожидает подписи в Точке",
+    "Created": "Передано в обработку. После правок в банке сверьте статус вручную",
+    "Paid": "Банк исполнил ЕНП. Проверьте зачисление на ЕНС",
+    "Canceled": "Отменено в банке. Проверьте перед новой оплатой",
+    "Rejected": "Отклонено банком. Проверьте причину",
+}
+
+
+def request_id(value):
+    import re
+
+    return value if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", value) else None
+
+
+def check_queue(directory, account, payload):
+    from urllib.parse import urlencode
+
+    try:
+        (customer,) = [a["customerCode"] for a in directory[1] if a["accountId"] == account]
+        response = bank.bank._api_request("GET", "payment/v1.0/for-sign?" + urlencode({"customerCode": customer}))
+        orders = response["Data"]["Payment"]
+        if not isinstance(orders, list) or int(response["Meta"]["totalPages"]) != 1:
+            raise ValueError()
+        duplicate = any(
+            x["counterpartyAccountNumber"] == payload["counterpartyAccountNumber"]
+            and Decimal(str(x["paymentAmount"])) == Decimal(str(payload["paymentAmount"]))
+            for x in orders
+        )
+    except Exception:
+        raise HTTPException(503, "Не удалось проверить очередь Точки. Передача приостановлена.") from None
+    require(not duplicate, "В Точке уже есть поручение на эту сумму в Казначейство. Проверьте «На подпись».", 409)
+
+
+def reconcile(session):
+    from app.models import User, UserRole
+    from sqlalchemy.orm import load_only
+
+    with session() as db:
+        work = [
+            (t.id, t.enp["request_id"])
+            for t in db.query(AccountingTask)
+            .options(load_only(AccountingTask.id, AccountingTask.enp))
+            .join(AccountingProfile)
+            .join(User, User.id == AccountingProfile.owner_id)
+            .filter(
+                User.is_active.is_(True),
+                User.role == UserRole.OWNER,
+                AccountingTask.kind == "payment",
+                AccountingTask.enp.isnot(None),
+            )
+            if (t.enp or {}).get("status") == "bank"
+            and request_id(t.enp.get("request_id"))
+            and t.enp.get("phase") not in TERMINAL
+        ]
+    for tid, rid in work:
+        phase = None
+        error = None
+        started = time.time()
+        try:
+            data = bank.bank._api_request("GET", "payment/v1.0/status/" + rid)["Data"]
+            if (
+                data["requestId"] != rid
+                or data["status"] not in LABELS
+                or (data["status"] not in ("Canceled", "Rejected") and any(data.get("errors") or []))
+            ):
+                raise ValueError()
+            phase = data["status"]
+        except Exception as exc:
+            error = "denied" if getattr(exc.__context__, "code", None) == 403 else "unavailable"
+        with session.begin() as db:
+            task = db.query(AccountingTask).filter_by(id=tid).with_for_update().first()
+            prev = task.enp if task and task.enp else {}
+            if (
+                prev.get("request_id") != rid
+                or prev.get("status") != "bank"
+                or prev.get("phase") in TERMINAL
+                or prev.get("checked", 0) >= started
+            ):
+                continue
+            old = prev.get("phase")
+            if old == "Created" and phase == "WaitingForCreate":
+                phase = None
+                error = "unavailable"
+            task.enp = dict(prev, phase=phase or old, checked=started, error=error)
+            if phase == "Paid":
+                task.enp["paid_seen"] = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+            if phase and phase != old:
+                task.revision += 1
+                db.add(AccountingEvent(task_id=tid, state=task.state, note="Точка · " + LABELS[phase]))

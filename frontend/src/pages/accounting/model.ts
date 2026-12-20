@@ -49,6 +49,10 @@ export type Receipt = {
 export type Task = {
   code?: string;
   enp?: string;
+  bank_phase?: string;
+  bank_label?: string;
+  bank_checked?: number;
+  bank_error?: string;
   id: number;
   profile_id: number;
   title: string;

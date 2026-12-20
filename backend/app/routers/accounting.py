@@ -102,6 +102,11 @@ def dashboard(response: Response, db: Session = Depends(get_db), user: User = De
                 id=t.id,
                 code=t.code,
                 enp=(t.enp or {}).get("status"),
+                bank_label=enp.LABELS.get((t.enp or {}).get("phase")),
+                bank_checked=(t.enp or {}).get("checked"),
+                bank_error=(t.enp or {}).get("error")
+                or ("missing" if (t.enp or {}).get("status") == "bank" and not t.enp.get("request_id") else None),
+                bank_phase=(t.enp or {}).get("phase"),
                 profile_id=t.profile_id,
                 title=t.title,
                 reason=t.reason,

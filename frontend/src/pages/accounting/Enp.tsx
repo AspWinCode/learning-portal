@@ -33,7 +33,8 @@ export function Enp({
   const [error, fail] = useState('');
   const url = '/accounting/tasks/' + task.id + '/enp-';
   const status = result || task.enp;
-  if (!result && !['open', 'prepared'].includes(task.state)) return null;
+  if (!result && !['open', 'prepared'].includes(task.state) && !['bank', 'unknown'].includes(status || ''))
+    return null;
   const blocked = status === 'bank' || status === 'unknown';
   async function submit(confirm: boolean) {
     if (busy || blocked) return;
@@ -66,11 +67,38 @@ export function Enp({
     <Stack spacing={1}>
       <Typography fontWeight={700}>Единый налоговый платёж через Точку</Typography>
       {status === 'bank' && (
-        <Alert severity="info">
-          Поручение передано. Откройте «На подпись» в Точке и проверьте реквизиты и отсутствие комиссии. После
-          подписания проверьте исполнение и поступление на ЕНС.
+        <Alert severity={task.bank_phase === 'Paid' ? 'success' : 'info'}>
+          {task.bank_label || 'Статус банка ещё не получен'} · повторная передача заблокирована.
+          {task.bank_checked && (
+            <Typography variant="caption" display="block">
+              Последняя проверка ·{' '}
+              {new Date(task.bank_checked * 1000).toLocaleString('ru-RU', { timeZone: 'Asia/Irkutsk' })}{' '}
+              (Иркутск)
+            </Typography>
+          )}
+          {!['Paid', 'Canceled', 'Rejected'].includes(task.bank_phase || '') &&
+            !task.bank_error &&
+            ' Проверяем каждые 15 минут. Обновите страницу для получения результата.'}
         </Alert>
       )}
+      {task.bank_error && (
+        <Alert severity="warning">
+          {task.bank_error === 'denied'
+            ? 'Проверьте права CreatePaymentForSign и CreatePaymentOrder.'
+            : task.bank_error === 'missing'
+              ? 'Банк не вернул идентификатор.'
+              : 'Не удалось обновить статус.'}{' '}
+          Сверьте операцию в Точке. Повторять платёж нельзя.
+        </Alert>
+      )}
+      {status === 'bank' &&
+        !task.bank_error &&
+        (!task.bank_phase || task.bank_phase === 'WaitingForCreate') && (
+          <Alert severity="info">
+            Поручение передано. Откройте «На подпись» в Точке и проверьте реквизиты и отсутствие комиссии.
+            После подписания проверьте исполнение и поступление на ЕНС.
+          </Alert>
+        )}
       {status === 'unknown' && (
         <Alert severity="warning">
           Статус передачи неизвестен. Не повторяйте платёж. Сверьте «На подпись» и операции в банке, затем

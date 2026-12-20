@@ -865,11 +865,16 @@ def test_enp_requires_fresh_owner_confirmation(portal, monkeypatch, entity, time
     account = "1" * 20 + "/" + "0" * 9
     calls = []
 
-    def send(method, path, body):
+    queue = []
+
+    def send(method, path, body=None):
+        if method == "GET":
+            assert path == "payment/v1.0/for-sign?customerCode=abc"
+            return {"Data": {"Payment": queue}, "Meta": {"totalPages": 1}}
         calls.append((method, path, body))
         if timeout:
             raise TimeoutError()
-        return {"Data": {"redirectURL": "https://enter.tochka.com/"}}
+        return {"Data": {"redirectURL": "https://enter.tochka.com/", "requestId": "openapi-test"}}
 
     monkeypatch.setattr(sync.bank, "_api_request", send)
     monkeypatch.setattr(
@@ -914,6 +919,9 @@ def test_enp_requires_fresh_owner_confirmation(portal, monkeypatch, entity, time
     send_args = dict(args, token=proposal["token"], confirmed=True)
     for invalid in [dict(confirmed=False), dict(amount="3000"), dict(token="0" * 40)]:
         assert c.post(url + "confirm", json=dict(send_args, **invalid)).status_code == 409
+    queue.append(proposal["order"])
+    assert c.post(url + "confirm", json=send_args).status_code == 409
+    queue.clear()
     assert calls == []
     assert c.post(url + "confirm", json=send_args).json()["status"] == ("unknown" if timeout else "bank")
     assert c.post(url + "confirm", json=send_args).status_code == 409
@@ -922,3 +930,34 @@ def test_enp_requires_fresh_owner_confirmation(portal, monkeypatch, entity, time
     with session() as db:
         assert db.get(AccountingTask, task["id"]).state == "prepared"
         assert not db.query(BookVoucher).count() and not db.query(FinanceTransaction).count()
+
+    if not timeout:
+        from app.services.enp import reconcile
+        from sqlalchemy import text
+
+        with session.begin() as db:
+            db.execute(text("create table users(id integer primary key, role text, is_active boolean)"))
+            db.execute(text("insert into users values (1,'owner',1)"))
+            assert db.get(AccountingTask, task["id"]).enp["request_id"] == "openapi-test"
+        reads = []
+
+        def status(method, path):
+            reads.append((method, path))
+            return {
+                "Data": {"requestId": rid, "status": phase, "errors": ["rejected"] if phase == "Rejected" else [None]}
+            }
+
+        monkeypatch.setattr(sync.bank, "_api_request", status)
+        for rid, phase in [
+            ("wrong", "Paid"),
+            ("openapi-test", "WaitingForCreate"),
+            ("openapi-test", "Created"),
+            ("openapi-test", "Paid" if entity == "ip" else "Rejected"),
+        ]:
+            reconcile(session)
+            current = next(t for t in c.get("").json()["tasks"] if t["id"] == task["id"])
+            assert current["bank_phase"] == (phase if rid != "wrong" else None)
+            assert current["state"] == "prepared"
+            assert c.post(url + "preview", json=dict(args, revision=current["revision"])).status_code == 409
+        reconcile(session)
+        assert reads == [("GET", "payment/v1.0/status/openapi-test")] * 4

@@ -111,6 +111,13 @@ def task_owner_workspace_notification_web_push_dispatch() -> None:
 
 
 @dramatiq.actor(queue_name="periodic", max_retries=0)
+def task_enp_status():
+    from app.services.enp import reconcile
+    from app.database import SessionLocal
+    reconcile(SessionLocal)
+
+
+@dramatiq.actor(queue_name="periodic", max_retries=0)
 def task_accounting_bank():
     from app.services.book_bank import sync_all
     sync_all()

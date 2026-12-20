@@ -62,7 +62,11 @@ export function Autopilot({
                 Number(b.state === 'rejected') - Number(a.state === 'rejected') || a.due.localeCompare(b.due),
             );
           const pay = tasks.filter(
-            (t) => t.kind === 'payment' && t.due <= offset(today, 30) && t.state !== 'sent',
+            (t) =>
+              t.kind === 'payment' &&
+              t.due <= offset(today, 30) &&
+              t.state !== 'sent' &&
+              !['bank', 'unknown'].includes(t.enp || ''),
           );
           const next = data.profiles.find((n) => n.inn === p.inn && n.year === p.year + 1);
           const pending = p.feed?.pending;
@@ -86,6 +90,18 @@ export function Autopilot({
                 {regimes[p.regime]} · просрочено{' '}
                 {soon.filter((t) => t.due < today && t.state !== 'sent').length} · на контроле {soon.length}
               </Typography>
+              {tasks
+                .filter((t) => ['bank', 'unknown'].includes(t.enp || ''))
+                .map((t) => (
+                  <Button
+                    key={t.id}
+                    onClick={() => open(t)}
+                    color={t.bank_phase === 'Paid' ? 'success' : 'warning'}
+                  >
+                    {t.title} · {t.bank_error ? 'Сверить с Точкой' : t.bank_label || 'Ожидает сверки'} ·
+                    повтор закрыт
+                  </Button>
+                ))}
               {pay.length > 0 && (
                 <Typography variant="body2">
                   Платежи по {dateLabel(offset(today, 30))} ·{' '}
@@ -118,7 +134,7 @@ export function Autopilot({
                   onClick={() => open(t)}
                 >
                   {dateLabel(t.due)} · {t.state === 'sent' ? 'Проверить приём · ' : ''}
-                  {t.title}
+                  {t.title} {t.bank_label && ' · ' + t.bank_label}
                 </Button>
               ))}
               {soon.length > 2 && (

@@ -961,3 +961,43 @@ def test_enp_requires_fresh_owner_confirmation(portal, monkeypatch, entity, time
             assert c.post(url + "preview", json=dict(args, revision=current["revision"])).status_code == 409
         reconcile(session)
         assert reads == [("GET", "payment/v1.0/status/openapi-test")] * 4
+
+
+@pytest.mark.parametrize("entity", ["ip", "ooo", "ano"])
+def test_ens_snapshot(portal, entity):
+    from time import time
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    c, user, session = portal
+    p = IP if entity == "ip" else dict(ORG, entity=entity)
+    c.post("profiles", json=p).raise_for_status()
+    before = c.get("").json()["tasks"]
+    assert "manifest.json" in ZipFile(BytesIO(c.get("ens/extension").content)).namelist()
+    row = dict(kind="summary", tax="УСН", period="2026", day="", charged=10000, credited=5000, remaining=5000)
+    stamp = int(time() * 1000)
+    args = dict(
+        source="ip" if entity == "ip" else "ul",
+        inn=p["inn"],
+        balance=-2000,
+        observed=stamp,
+        skipped=0,
+        rows=[row, row],
+        confirmed=True,
+    )
+    path = "ens/observe"
+    user.id = 2
+    assert c.post(path, json=args).status_code == 404
+    user.id = 1
+    assert c.post(path, json=dict(args, confirmed=False)).status_code == 422
+    assert c.post(path, json=dict(args, observed=stamp - 1000000)).status_code == 409
+    assert c.post(path, json=dict(args, source="ip" if entity != "ip" else "ul")).status_code == 404
+    assert c.post(path, json=args).json()["saved"]
+    assert not c.post(path, json=args).json()["saved"]
+    assert c.post(path, json=dict(args, observed=stamp + 1, rows=[], balance=0)).status_code == 200
+    assert c.post(path, json=args).status_code == 409
+    result = c.get("").json()
+    assert result["tasks"] == before
+    saved = result["ens"][p["inn"]]
+    assert len(saved["rows"]) == 2 and saved["balance"] == 0 and saved["rows_at"] == stamp
+    assert not c.get("profiles/1/book").json()["documents"]

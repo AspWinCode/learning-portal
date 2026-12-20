@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
 from app import auth
-from app.services import enp
+from app.services import enp, ens
 from app.database import get_db
 from app.models import (
     AccountingEvent,
@@ -71,6 +71,14 @@ def dashboard(response: Response, db: Session = Depends(get_db), user: User = De
             rows = books.entries(db, p)
             sources = books.sources(db, p)
             feeds[p.id] = overview(db, p, rows, sources, books.differences(rows, sources))
+            pilot[p.id]["treasury"] = [
+                dict(day=x["day"], cents=x["cents"])
+                for x in sources
+                if x["id"] < 0
+                and x["direction"] == "expense"
+                and "казначейств" in x["party"].lower()
+                and "фнс" in x["party"].lower()
+            ]
     ids = [p.id for p in profiles]
     tasks = (
         db.query(AccountingTask)
@@ -93,6 +101,7 @@ def dashboard(response: Response, db: Session = Depends(get_db), user: User = De
     return dict(
         today=today(),
         pilot=pilot,
+        ens={p.inn: p.ens for p in profiles if p.ens},
         profiles=[
             {**p.settings, "feed": feeds.get(p.id), "id": p.id, "revision": p.revision, "last_check": p.last_check}
             for p in profiles
@@ -391,3 +400,17 @@ def confirm_enp(
 ):
     response.headers["Cache-Control"] = "no-store"
     return enp.prepare(db, user, tid, data)
+
+
+@router.get("/ens/extension")
+def ens_extension(user: User = Depends(owner)):
+    return Response(
+        ens.archive(),
+        media_type="application/zip",
+        headers={"Content-Disposition": "attachment; filename=ens-local.zip", "Cache-Control": "no-store"},
+    )
+
+
+@router.post("/ens/observe")
+def observe(data: ens.Observation, db: Session = Depends(get_db), user: User = Depends(owner)):
+    return ens.store(db, user, data)

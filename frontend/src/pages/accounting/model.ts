@@ -66,7 +66,11 @@ export type Task = {
   events: Receipt[];
 };
 export type Dashboard = {
-  pilot?: Record<number, { approved: boolean; periods?: number[][]; injury?: number }>;
+  ens?: Record<string, import('./Ens').Snapshot>;
+  pilot?: Record<
+    number,
+    { treasury?: { day: string; cents: number }[]; approved: boolean; periods?: number[][]; injury?: number }
+  >;
   today: string;
   profiles: Profile[];
   tasks: Task[];

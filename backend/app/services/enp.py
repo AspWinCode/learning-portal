@@ -117,6 +117,7 @@ def prepare(db, user, tid, data):
         revision=t.revision,
         identity=f.identity,
         details=bank.key(*payload.values()),
+        ens=max(((x.ens or {}).get("observed", 0) for x in profiles), default=0),
     )
     if not isinstance(data, Approval):
         token = token_urlsafe(32)

@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "ЕНС · Тирскиx",
+  "version": "1.0.0",
+  "description": "Локальный разбор видимого ЕНС. Передача в бухгалтерию только по подтверждению.",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Проверить ЕНС"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://lkip2.nalog.ru/*",
+        "https://lkul.nalog.ru/*"
+      ],
+      "js": [
+        "read.js"
+      ]
+    },
+    {
+      "matches": [
+        "https://tirskix.space/*"
+      ],
+      "js": [
+        "bridge.js"
+      ]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'"
+  }
+}

@@ -5278,6 +5278,7 @@ class LegoEventRegistration(Base):
 
 class AccountingProfile(Base):
     __tablename__ = "accounting_profiles"
+    ens = Column(JSON)
     __table_args__ = (UniqueConstraint("owner_id", "inn", "year", name="uq_accounting_profile_year"),)
 
     id = Column(Integer, primary_key=True)

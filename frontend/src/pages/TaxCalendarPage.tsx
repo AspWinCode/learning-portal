@@ -26,6 +26,7 @@ import Layout from '../components/Layout';
 import { financeApi } from '../services/api';
 import { api } from '../services/api/client';
 import { nextProfile, ProfileForm, TaskDetails, TaskForm } from './accounting/Forms';
+import { Ens } from './accounting/Ens';
 import { Autopilot } from './accounting/Autopilot';
 import { Books } from './accounting/Books';
 import { Money } from './accounting/Money';
@@ -424,6 +425,7 @@ export default function TaxCalendarPage() {
                   </Button>
                 )}
               </Stack>
+              <Ens data={data} selected={selected} refresh={load} />
               {tab === 0 && (
                 <Autopilot
                   key={filter}

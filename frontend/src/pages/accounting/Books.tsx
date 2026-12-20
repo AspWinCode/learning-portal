@@ -86,12 +86,12 @@ function Grid({ columns, rows, sums }: { columns: string[]; rows: Values; sums: 
   );
 }
 
-export function Books({ profile: p, today }: { profile: Profile; today: string }) {
+export function Books({ profile: p, today, xml }: { profile: Profile; today: string; xml?: boolean }) {
   const url = '/accounting/profiles/' + p.id;
   const [book, setBook] = useState<Book>();
   const [category, setCategory] = useState('');
   const [filter, setFilter] = useState('');
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState(xml ? 9 : 0);
   const [first, setFirst] = useState(1);
   const [last, setLast] = useState(12);
   const [refresh, setRefresh] = useState(0);

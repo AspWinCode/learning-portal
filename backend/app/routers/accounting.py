@@ -1,4 +1,4 @@
-"""Private owner accounting checklist. No writes to the bank or student ledgers."""
+"""Owner accounting. ENP drafts require separate approval and bank signature."""
 
 from datetime import date, datetime
 from decimal import Decimal
@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
 from app import auth
+from app.services import enp
 from app.database import get_db
 from app.models import (
     AccountingEvent,
@@ -100,6 +101,7 @@ def dashboard(response: Response, db: Session = Depends(get_db), user: User = De
             dict(
                 id=t.id,
                 code=t.code,
+                enp=(t.enp or {}).get("status"),
                 profile_id=t.profile_id,
                 title=t.title,
                 reason=t.reason,
@@ -368,3 +370,19 @@ def transition(pid: int, data: Changeover, db: Session = Depends(get_db), user: 
     new = change.activate(db, p, today())
     db.commit()
     return dict(id=new.id if new else None)
+
+
+@router.post("/tasks/{tid}/enp-preview")
+def preview_enp(
+    tid: int, data: enp.Preview, response: Response, db: Session = Depends(get_db), user: User = Depends(owner)
+):
+    response.headers["Cache-Control"] = "no-store"
+    return enp.prepare(db, user, tid, data)
+
+
+@router.post("/tasks/{tid}/enp-confirm")
+def confirm_enp(
+    tid: int, data: enp.Approval, response: Response, db: Session = Depends(get_db), user: User = Depends(owner)
+):
+    response.headers["Cache-Control"] = "no-store"
+    return enp.prepare(db, user, tid, data)

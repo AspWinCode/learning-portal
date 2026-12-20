@@ -372,6 +372,7 @@ export function Tax({ p, book }: Props) {
     a2: 0,
     a3: 0,
   });
+  const [handoff, ready] = useState<{ name: string; draft: boolean }>();
   const [info, update] = useState<Dict>({
     checked: false,
     organization: p.legal_name || '',
@@ -412,6 +413,7 @@ export function Tax({ p, book }: Props) {
       </Alert>
     );
   async function run(xml: boolean) {
+    ready(undefined);
     lock(true);
     error('');
     const { a0, a1, a2, a3, ...rest } = d;
@@ -434,6 +436,7 @@ export function Tax({ p, book }: Props) {
           : {}),
       });
       if (xml) {
+        ready({ name: data.name, draft: data.draft });
         download(
           new Blob([Uint8Array.from(atob(data.content), (c) => c.charCodeAt(0))], {
             type: 'application/xml',
@@ -615,6 +618,35 @@ export function Tax({ p, book }: Props) {
               >
                 Проверить и скачать {book.closed < 12 ? 'черновик ' : ''}XML
               </Button>
+              {handoff && (
+                <Alert severity={handoff.draft ? 'warning' : 'info'} sx={{ overflowWrap: 'anywhere' }}>
+                  {handoff.name} · ИНН {p.inn} · {p.year}
+                  {handoff.draft ? (
+                    ' · Черновик. Закройте год и повторите выгрузку до подачи.'
+                  ) : (
+                    <>
+                      <Typography>
+                        Сверьте скачанный файл. После изменений выгрузите его заново. Ничего не отправлено.
+                      </Typography>
+                      <Typography>
+                        {ip
+                          ? 'В кабинете ИП проверьте доступность загрузки XML, подпишите и подтвердите отправку.'
+                          : 'Импортируйте XML в «Налогоплательщик ЮЛ», сформируйте транспортный контейнер с КЭП. В сервисе ФНС загрузите его и подтвердите отправку.'}{' '}
+                        Сохраните идентификатор отправки и прикрепите квитанцию в задаче УСН.
+                      </Typography>
+                      <Button
+                        href={
+                          ip ? 'https://lkip2.nalog.ru/' : 'https://www.nalog.gov.ru/rn77/service/pred_elv/'
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Перейти в ФНС для подписи и подачи
+                      </Button>
+                    </>
+                  )}
+                </Alert>
+              )}
             </>
           )}
         </>

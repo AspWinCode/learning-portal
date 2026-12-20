@@ -5291,6 +5291,7 @@ class AccountingProfile(Base):
 
 class AccountingTask(Base):
     __tablename__ = "accounting_tasks"
+    enp = Column(JSON)
     __table_args__ = (UniqueConstraint("profile_id", "code", name="uq_accounting_task_code"),)
 
     id = Column(Integer, primary_key=True)

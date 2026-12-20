@@ -144,6 +144,7 @@ export default function TaxCalendarPage() {
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Profile>();
   const [draft, setDraft] = useState(false);
+  const [xmlProfile, showXml] = useState<number>();
   const [detail, setDetail] = useState<Task>();
   const old = useMemo(legacy, []);
   const close = () => {
@@ -152,6 +153,7 @@ export default function TaxCalendarPage() {
     setEditing(undefined);
   };
   const navigate = (v: number) => {
+    showXml(undefined);
     setTab(v);
     setMonth('');
     setStatus(v === 4 ? 'all' : 'open');
@@ -449,7 +451,12 @@ export default function TaxCalendarPage() {
               </Tabs>
               {tab === 6 &&
                 (selected ? (
-                  <Books key={selected.id} profile={selected} today={today} />
+                  <Books
+                    key={selected.id + ':' + xmlProfile}
+                    profile={selected}
+                    today={today}
+                    xml={selected.id === xmlProfile}
+                  />
                 ) : (
                   <Alert severity="info">
                     Для ведения учёта выберите одного плательщика и год выше. Данные разных ИНН не
@@ -759,6 +766,12 @@ export default function TaxCalendarPage() {
       {detail && data && (
         <TaskDetails
           task={detail}
+          prepareXml={() => {
+            close();
+            setFilter(detail.profile_id);
+            navigate(6);
+            showXml(detail.profile_id);
+          }}
           profile={byId(detail.profile_id)}
           today={today}
           close={close}

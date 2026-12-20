@@ -35,6 +35,7 @@ import {
   emptyProfile,
 } from './model';
 
+import { Enp } from './Enp';
 import { Packages } from './Packages';
 
 const grid = { display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 };
@@ -470,11 +471,12 @@ export function TaskForm({ data, profileId, close, saved }: { data: Dashboard; p
 }
 export function TaskDetails({
   task: t,
+  prepareXml,
   profile: p,
   close,
   saved,
   today,
-}: { task: Task; profile: Profile; today: string } & Common) {
+}: { task: Task; profile: Profile; today: string; prepareXml: () => void } & Common) {
   const [state, setState] = useState(t.state);
   const [note, setNote] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -558,6 +560,11 @@ export function TaskDetails({
         {g.proof} LMS не отправляет документы. Проверьте доступность формы, полномочия и средства подписи без
         доплат.
       </Typography>
+      {t.code === 'usn-report' && (
+        <Button type="button" variant="outlined" onClick={prepareXml}>
+          Подготовить декларацию УСН в XML
+        </Button>
+      )}
       {['report', 'request'].includes(t.kind) && <Packages task={t} />}
       <Divider>Результат</Divider>
       {t.kind === 'payment' && (
@@ -570,6 +577,12 @@ export function TaskDetails({
           helperText="Если сумма неизвестна, оставьте поле пустым."
         />
       )}
+      {t.kind === 'payment' &&
+        p.feed &&
+        !t.code?.startsWith('manual:') &&
+        (['ens', 'patent'].includes(t.channel) || t.code?.startsWith('ausn-pay-')) && (
+          <Enp key={t.id + ':' + amount} task={t} profile={p} amount={amount} saved={saved} />
+        )}
       <TextField select label="Состояние" value={state} onChange={(e) => setState(e.target.value)}>
         {Object.entries(states)
           .filter(([v]) => t.kind !== 'review' || !['sent', 'rejected'].includes(v))

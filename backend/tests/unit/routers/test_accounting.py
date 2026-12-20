@@ -851,3 +851,74 @@ def test_owner_ausn_changeover(portal, monkeypatch):
     assert not {"usn-report", "director", "usn-pay"} & current
     assert {"books", "accident-1", "accident-12", "ausn-pay-1", "ausn-bank-1"} <= current
     assert c.post(path, json=dict(args, revision=3)).status_code == 409
+
+
+@pytest.mark.parametrize("entity,timeout", [("ip", False), ("ooo", True), ("ano", False)])
+def test_enp_requires_fresh_owner_confirmation(portal, monkeypatch, entity, timeout):
+    from app.services import book_bank as sync
+    from app.models import BookFeed, BookVoucher, FinanceTransaction
+    from datetime import datetime, timezone
+
+    c, user, session = portal
+    data = IP if entity == "ip" else dict(ORG, entity=entity)
+    c.post("profiles", json=data).raise_for_status()
+    account = "1" * 20 + "/" + "0" * 9
+    calls = []
+
+    def send(method, path, body):
+        calls.append((method, path, body))
+        if timeout:
+            raise TimeoutError()
+        return {"Data": {"redirectURL": "https://enter.tochka.com/"}}
+
+    monkeypatch.setattr(sync.bank, "_api_request", send)
+    monkeypatch.setattr(
+        sync,
+        "directory",
+        lambda: (
+            [dict(taxCode=data["inn"], customerCode="abc")],
+            [
+                dict(
+                    customerCode="abc",
+                    accountId=account,
+                    currency="RUB",
+                    status="Enabled",
+                    accountSubType="CurrentAccount",
+                )
+            ],
+        ),
+    )
+    with session.begin() as db:
+        db.add(
+            BookFeed(
+                profile_id=1,
+                owner_id=1,
+                identity=sync.key(2026, data["inn"], account),
+                mask="1111",
+                revision=1,
+                checked=datetime.now(timezone.utc),
+                through=sync.today(),
+            )
+        )
+    tasks = c.get("").json()["tasks"]
+    task = next(t for t in tasks if t["code"] == "usn-pay")
+    url = f"tasks/{task['id']}/enp-"
+    args = dict(amount="2000.15", revision=task["revision"])
+    assert c.post(url + "confirm", json=args).status_code == 422
+    user.id = 2
+    assert c.post(url + "preview", json=args).status_code == 404
+    user.id = 1
+    assert c.post(url + "preview", json=dict(args, accountCode="fake")).status_code == 422
+    proposal = c.post(url + "preview", json=args).json()
+    assert proposal["order"]["payerINN"] == data["inn"]
+    send_args = dict(args, token=proposal["token"], confirmed=True)
+    for invalid in [dict(confirmed=False), dict(amount="3000"), dict(token="0" * 40)]:
+        assert c.post(url + "confirm", json=dict(send_args, **invalid)).status_code == 409
+    assert calls == []
+    assert c.post(url + "confirm", json=send_args).json()["status"] == ("unknown" if timeout else "bank")
+    assert c.post(url + "confirm", json=send_args).status_code == 409
+    assert c.post(url + "preview", json=dict(args, revision=2 if timeout else 3)).status_code == 409
+    assert calls == [("POST", "payment/v1.0/for-sign", {"Data": proposal["order"]})]
+    with session() as db:
+        assert db.get(AccountingTask, task["id"]).state == "prepared"
+        assert not db.query(BookVoucher).count() and not db.query(FinanceTransaction).count()

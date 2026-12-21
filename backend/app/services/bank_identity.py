@@ -280,3 +280,39 @@ def stable_fingerprint_operation_id(prefix: str, parts: Iterable[Any], occurrenc
     if occurrence:
         seed = f"{seed}|#{occurrence}"
     return prefix + hashlib.sha256(seed.encode("utf-8")).hexdigest()
+
+# Точка может передать заказ и его зачисление двумя строками одной выписки.
+_QR_CREDIT = re.compile(r"^зачисление по qr коду id\s+[a-z0-9]{20,64}\b")
+_ORDER = re.compile(r"^оплата заказа\s*#\d+(?:-\d+)*$")
+_QR_FEE = re.compile(r"^комиссия\b.*\bqr id\s+[a-z0-9]{20,64}\b")
+
+
+def abbreviated_payer(full: str, short: str) -> bool:
+    parts = normalize_payer_name(full).split()
+    if len(parts) != 3 or not all(p.isalpha() and len(p) > 1 for p in parts):
+        return False
+    surname, first, middle = parts
+    return normalize_payer_name(short) == f"{first} {middle} {surname[0]}."
+
+
+def tochka_pair_strategy(candidate: Any, incoming: IncomingBankOperation) -> Optional[str]:
+    """Дополнительная проверка после отбора по счёту, сумме, дате и направлению."""
+    left = normalize_purpose(candidate.purpose)
+    right = normalize_purpose(incoming.purpose)
+    if incoming.is_expense:
+        if (left == right and _QR_FEE.match(left) and is_generic_counterparty(candidate.payer_name)
+                and is_generic_counterparty(incoming.payer_name)):
+            return "tochka_qr_fee"
+        return None
+
+    phone = normalize_phone_digits(candidate.payer_phone)
+    other = normalize_phone_digits(incoming.payer_phone)
+    if phone and other and phone != other:
+        return None
+    if _QR_CREDIT.match(left) and _ORDER.match(right):
+        compatible = abbreviated_payer(candidate.payer_name, incoming.payer_name)
+    elif _ORDER.match(left) and _QR_CREDIT.match(right):
+        compatible = abbreviated_payer(incoming.payer_name, candidate.payer_name)
+    else:
+        return None
+    return "tochka_qr_order" if compatible else None

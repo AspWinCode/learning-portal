@@ -42,6 +42,9 @@ from app.services.bank_identity import (
     STRATEGY_AMBIGUOUS,
     STRATEGY_EXACT,
     IncomingBankOperation,
+    abbreviated_payer,
+    candidate_is_expense,
+    tochka_pair_strategy,
     is_generic_counterparty,
     normalize_bank_operation_date,
     pick_semantic_match,
@@ -198,7 +201,7 @@ def _incoming_operation(
     )
 
 
-def _alias_sources_by_bank_transaction(db: Session, bank_transaction_ids: List[int]) -> Dict[int, set]:
+def _aliases_by_bank_transaction(db: Session, bank_transaction_ids: List[int]) -> Dict[int, set]:
     sources: Dict[int, set] = {}
     if not bank_transaction_ids:
         return sources
@@ -208,7 +211,7 @@ def _alias_sources_by_bank_transaction(db: Session, bank_transaction_ids: List[i
         .all()
     )
     for alias in aliases:
-        sources.setdefault(alias.bank_transaction_id, set()).add(alias.source)
+        sources.setdefault(alias.bank_transaction_id, set()).add((alias.source, alias.external_id))
     return sources
 
 
@@ -261,7 +264,29 @@ def _find_existing_bank_transaction(
     if not candidates:
         return None, ""
 
-    sources = _alias_sources_by_bank_transaction(db, [c.id for c in candidates])
+    aliases = _aliases_by_bank_transaction(db, [c.id for c in candidates])
+    sources = {key: {src for src, _ in values} for key, values in aliases.items()}
+    if account_id and incoming.source in (SOURCE_TOCHKA_STATEMENT, SOURCE_TOCHKA_WEBHOOK):
+        pairs = []
+        for candidate in candidates:
+            if (candidate.tochka_account_id != account_id
+                    or normalize_bank_operation_date(candidate.payment_date) != incoming.canonical_date
+                    or candidate_is_expense(candidate) != incoming.is_expense):
+                continue
+            strategy = tochka_pair_strategy(candidate, incoming)
+            if strategy == "tochka_qr_order":
+                # Один заказ может подтвердить только одно зачисление и наоборот.
+                ids = {candidate.operation_id} | {ext for _, ext in aliases.get(candidate.id, ())}
+                if len(ids) > 1:
+                    continue
+            if strategy:
+                pairs.append((candidate, strategy))
+        if len(pairs) == 1:
+            return pairs[0]
+        if pairs:
+            return None, ""
+
+
     picked, strategy = pick_semantic_match(
         candidates,
         incoming,
@@ -324,6 +349,8 @@ def _resolve_bank_transaction(
 
 def _should_keep_existing_payer_name(existing_name: Optional[str], incoming_name: Optional[str]) -> bool:
     """Не даём затереть уже известное реальное имя плательщика именем-заглушкой «ООО Банк Точка»."""
+    if abbreviated_payer(existing_name, incoming_name):
+        return True
     return bool(existing_name) and not _is_generic_tochka_counterparty(existing_name) and _is_generic_tochka_counterparty(incoming_name)
 
 

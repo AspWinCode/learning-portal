@@ -413,3 +413,62 @@ async def test_delete_bank_transaction_marks_ignored_and_deletes_finance_transac
     assert bank_transaction.student_id is None
     assert bank_transaction.student_account_id is None
     finance_delete_query.delete.assert_called_once_with(synchronize_session=False)
+
+
+@pytest.fixture
+def import_row(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    engine = create_engine("sqlite://")
+    BankTransaction.__table__.create(engine)
+    BankTransactionAlias.__table__.create(engine)
+    monkeypatch.setattr("app.routers.sales_bank._sync_ft", lambda *args: None)
+    monkeypatch.setattr("app.routers.sales_bank.reconcile_generic_income", lambda *args: None)
+    with Session(engine, autoflush=False) as db:
+        def add(key, name, purpose, direction="income", phone="", account="account"):
+            row = _upsert_tochka_bank_transaction(db, account, {
+                "operation_id": key, "date": "2026-12-15", "payer_name": name,
+                "description": purpose, "direction": direction, "payer_phone_raw": phone,
+                "amount": 4900 if direction == "income" else 19.60,
+            }, source="tochka_statement")
+            db.commit()
+            return row
+        yield add
+
+
+QR = "Зачисление по QR коду ID BD20107I533IAK4M80NRVMGCOS914G6 от 15.12.2026."
+FULL = "Иванова Анна Петровна"
+SHORT = "Анна Петровна И."
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_qr_order_replay_and_second_payment(import_row, reverse):
+    rows = [("qr", FULL, QR), ("order", SHORT, "Оплата заказа #123456-12")]
+    if reverse:
+        rows.reverse()
+    first = import_row(*rows[0])
+    for row in rows + rows:
+        assert import_row(*row).id == first.id
+    assert first.payer_name == FULL
+    second = import_row("order2", SHORT, "Оплата заказа #123456-13")
+    assert second.id != first.id
+    assert import_row("qr2", FULL, QR.replace("BD20", "CD20")).id == second.id
+
+
+def test_qr_order_conflicts_and_ambiguity(import_row):
+    first = import_row("qr", FULL, QR, phone="79991112233")
+    order = "Оплата заказа #123456-12"
+    assert import_row("other", SHORT, order, account="other").id != first.id
+    assert import_row("phone", SHORT, order, phone="79991112234").id != first.id
+    assert import_row("name", "Анна Петровна А.", order).id != first.id
+    second = import_row("qr2", "Ильина Анна Петровна", QR.replace("BD20", "CD20"), phone="79991112233")
+    assert import_row("ambiguous", SHORT, order).id not in (first.id, second.id)
+
+
+def test_fee_requires_matching_qr(import_row):
+    name = 'ООО "Банк Точка"'
+    fee = "Комиссия за перевод C2B» QR ID BD20107I533IAK4M80NRVMGCOS914G6, НДС не предусмотрен"
+    first = import_row("fee", name, fee, "expense")
+    assert import_row("repeat", name, fee, "expense").id == first.id
+    assert import_row("another", name, fee.replace("G6", "G7"), "expense").id != first.id

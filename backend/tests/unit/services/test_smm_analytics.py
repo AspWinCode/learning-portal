@@ -71,12 +71,12 @@ def test_query_filters_project_status_and_publication_date(monkeypatch):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
 
-    from app.models import SmmContent, SmmContentPlanItem, SmmPublication
+    from app.models import SmmObservation, SmmContent, SmmContentPlanItem, SmmPublication
     from app.services.smm_projects import analytics
 
     engine = create_engine("sqlite://")
     with engine.begin() as conn:
-        for model in (SmmContentPlanItem, SmmContent, SmmPublication):
+        for model in (SmmObservation, SmmContentPlanItem, SmmContent, SmmPublication):
             model.__table__.create(conn)
     with Session(engine) as db:
         db.add(SmmContent(id=1, project_id=1, input_json={"content_format": "Карусель"}))
@@ -104,3 +104,35 @@ def test_query_filters_project_status_and_publication_date(monkeypatch):
         assert result["totals"] == {"views": {"total": 123, "posts": 1}}
         assert result["slices"][0]["label"] == "Карусель"
     engine.dispose()
+
+
+def test_external_feed_updates_without_duplicate_posts(monkeypatch):
+    monkeypatch.setenv("SMM_TELEGRAM_SOURCES", '{"demo_feed":"demo_project"}')
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.models import SmmObservation, SmmProject, SmmContent, SmmContentPlanItem, SmmPublication
+    from app.services.smm_projects.analytics import project_analytics
+    from app.services.smm_projects.observations import save, telegram_page
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        for model in (SmmProject, SmmObservation, SmmContentPlanItem, SmmContent, SmmPublication):
+            model.__table__.create(conn)
+    stamp = datetime.now(timezone.utc) - timedelta(days=8)
+    page = f"""<div data-post="demo_feed/10"><a class="tgme_widget_message_date">
+        <time datetime="{stamp.isoformat()}"></time></a>
+        <span class="tgme_widget_message_views">34</span></div>"""
+    with Session(engine) as db:
+        db.add(SmmProject(id=2, code="demo_project", name="Academy"))
+        db.add(SmmContent(id=1, project_id=2, input_json={"content_format": "Text"}))
+        db.add(SmmPublication(project_id=2, content_id=1, channel="telegram", external_id="10",
+                              status="success", published_at=stamp, text_snapshot="", idempotency_key="a"))
+        db.commit()
+        save(db, "telegram", telegram_page(page, "demo_feed"))
+        save(db, "telegram", telegram_page(page.replace(">34<", ">40<"), "demo_feed"))
+        assert db.query(SmmObservation).count() == 1
+        report = by_channel(project_analytics(db, 2, 30)["channels"], "telegram")
+        assert report["posts"] == 1
+        assert report["totals"]["views"]["total"] == 40
+        assert report["slices"][0]["label"] == "Text"
+        assert by_channel(project_analytics(db, 1, 30)["channels"], "telegram")["posts"] == 0

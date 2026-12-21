@@ -5385,3 +5385,22 @@ class BookMovement(Base):
     transaction_key = Column(String(64),nullable=False)
     payment_key = Column(String(64))
     data = Column(JSON,nullable=False)
+
+
+class SmmObservation(Base):
+    __tablename__ = "smm_observations"
+
+    project_id = Column(Integer, ForeignKey("smm_projects.id", ondelete="CASCADE"), primary_key=True)
+    channel = Column(String(32), primary_key=True)
+    source = Column(String(128), primary_key=True)
+    external_id = Column(String(256), primary_key=True)
+    published_at = Column(DateTime(timezone=True), nullable=False)
+    metrics_updated_at = Column(DateTime(timezone=True), nullable=False)
+    metrics_json = Column(JSON, nullable=False)
+    history = Column(JSON, nullable=False, default=dict)
+
+    @property
+    def external_url(self):
+        if self.channel == "telegram":
+            return f"https://t.me/{self.source}/{self.external_id}"
+        return None

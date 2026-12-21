@@ -6,7 +6,7 @@ from statistics import median
 from sqlalchemy import and_
 from sqlalchemy.orm import Load, Session
 
-from app.models import SmmContent, SmmContentPlanItem, SmmPublication, SmmPublicationStatus
+from app.models import SmmObservation, SmmContent, SmmContentPlanItem, SmmPublication, SmmPublicationStatus
 
 COUNTERS = ("views", "reach", "likes", "comments", "saved", "shares", "reposts")
 CHANNELS = ("instagram", "telegram", "max", "vk", "zen")
@@ -124,6 +124,26 @@ def project_analytics(db: Session, project_id: int, days: int, metric: str = "au
         .limit(MAX_ROWS + 1)
         .all()
     )
+    observations = (
+        db.query(SmmObservation)
+        .options(Load(SmmObservation).defer(SmmObservation.history))
+        .filter(SmmObservation.project_id == project_id,
+                SmmObservation.published_at.between(since, now))
+        .order_by(SmmObservation.published_at.desc(), SmmObservation.external_id.desc())
+        .limit(MAX_ROWS + 1).all()
+    )
+    native = {(pub.channel, pub.external_id): i for i, (pub, _, _) in enumerate(rows)
+              if pub.external_id}
+    for observation in observations:
+        index = native.get((observation.channel, observation.external_id))
+        if index is not None:
+            pub, content, item = rows[index]
+            if not observation.external_url or not pub.external_url or observation.external_url == pub.external_url:
+                if not pub.metrics_updated_at or _utc(pub.metrics_updated_at) < _utc(observation.metrics_updated_at):
+                    rows[index] = (observation, content, item)
+                continue
+        rows.append((observation, None, None))
+    rows.sort(key=lambda row: _utc(row[0].published_at), reverse=True)
     limited = len(rows) > MAX_ROWS
     channels = summarize(rows[:MAX_ROWS], now, metric)
     if limited:

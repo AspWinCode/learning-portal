@@ -29,10 +29,10 @@ function ChannelReport({ report }: { report: ChannelAnalytics }) {
           )}
         </Stack>
         {report.posts === 0 ? (
-          <Typography color="text.secondary">Нет подтверждённых публикаций из LMS за выбранный период.</Typography>
+          <Typography color="text.secondary">Нет подтверждённых публикаций за выбранный период.</Typography>
         ) : report.metrics_posts === 0 ? (
           <Alert severity="info">
-            {report.channel === 'telegram' || report.channel === 'zen'
+            {report.channel === 'zen'
               ? 'LMS пока не собирает статистику этой площадки.'
               : 'Статистика по этим публикациям ещё не получена.'}
           </Alert>
@@ -133,8 +133,8 @@ export default function SmmAnalyticsTab() {
     <Stack spacing={2}>
       <Typography component="h2" variant="h6">Аналитика соцсетей</Typography>
       <Typography variant="body2" color="text.secondary">
-        Сравнивайте рубрики и форматы внутри площадки. Период отбирает публикации из LMS;
-        цифры относятся ко всему времени с момента выхода поста. Сумма охватов не равна числу уникальных людей.
+        Сравнивайте рубрики и форматы внутри площадки. В отчёт входят публикации из LMS и подключённых лент.
+        Цифры относятся ко всему времени с момента выхода поста. Сумма охватов не равна числу уникальных людей.
       </Typography>
       {projectsError && <Alert severity="error">{projectsError}</Alert>}
       {!projects && !projectsError && <CircularProgress size={24} aria-label="Загрузка проектов" />}

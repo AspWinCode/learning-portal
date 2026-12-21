@@ -1,3 +1,4 @@
+import { addDays, format, parseISO, startOfDay } from 'date-fns';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
@@ -240,11 +241,29 @@ const FinanceOverviewPageContent: React.FC = () => {
 
   const [journalRows, setJournalRows] = useState<FinanceLedgerBankRow[]>([]);
   const [journalLoading, setJournalLoading] = useState(false);
-  const [journalFrom, setJournalFrom] = useState(() => {
+  const [periodFrom, setJournalFrom] = useState(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
   });
-  const [journalTo, setJournalTo] = useState(today());
+  const [periodTo, setJournalTo] = useState(today());
+  const [journalDay, setJournalDay] = useState('');
+  const journalFrom = journalDay || periodFrom;
+  const journalTo = journalDay || periodTo;
+  const chooseDay = (day: string) => {
+    setJournalDay(day);
+    setSelectedRowIds(new Set());
+    setJournalRows([]);
+    setJournalPage(1);
+    if (day && !journalDay) {
+      setJournalDirectionFilter('all');
+      setNeedsAssignmentOnly(false);
+      setUnclassifiedOnly(false);
+      setJournalReviewOpen(false);
+    }
+  };
+  const shiftDay = (offset: number) => {
+    chooseDay(format(addDays(parseISO(journalDay || periodTo || today()), offset), 'yyyy-MM-dd'));
+  };
   const [journalTargetFilter, setJournalTargetFilter] = useState<'all' | 'unassigned' | number>('all');
   const [journalFiltersOpen, setJournalFiltersOpen] = useState(false);
   const [journalReviewOpen, setJournalReviewOpen] = useState(false);
@@ -403,17 +422,23 @@ const FinanceOverviewPageContent: React.FC = () => {
     const effectiveTargetFilter = typeof journalTargetFilter === 'number' ? journalTargetFilter : null;
     const effectiveAccountFilter = journalAccountFilter === 'all' ? null : journalAccountFilter;
     try {
+      // API dates are inclusive UTC days. Match the local time displayed in each row.
+      const start = journalDay ? startOfDay(parseISO(journalDay)) : null;
+      const end = start && addDays(start, 1);
       const rows = await financeApi.listJournalTransactions({
         unclassified_only: unclassifiedOnly,
         target_ids: effectiveTargetFilter ? [effectiveTargetFilter] : undefined,
         account_ids: effectiveAccountFilter ? [effectiveAccountFilter] : undefined,
         direction: journalDirectionFilter === 'all' ? undefined : journalDirectionFilter,
-        date_from: journalFrom || undefined,
-        date_to: journalTo || undefined,
-        limit: JOURNAL_LIMIT,
+        date_from: start ? start.toISOString().slice(0, 10) : journalFrom || undefined,
+        date_to: end ? new Date(end.getTime() - 1).toISOString().slice(0, 10) : journalTo || undefined,
+        limit: journalDay ? 50000 : JOURNAL_LIMIT,
       });
       if (request === journalRequest.current) {
-        setJournalRows(rows);
+        setJournalRows(start && end ? rows.filter(row => {
+          const time = row.occurred_at && new Date(row.occurred_at);
+          return time && time >= start && time < end && row.direction !== 'transfer';
+        }) : rows);
         setSelectedRowIds(new Set());
       }
     } catch (err: any) {
@@ -482,7 +507,7 @@ const FinanceOverviewPageContent: React.FC = () => {
 
   useEffect(() => {
     loadJournal();
-  }, [journalFrom, journalTo, journalTargetFilter, journalDirectionFilter, journalAccountFilter, unclassifiedOnly]);
+  }, [journalDay, journalFrom, journalTo, journalTargetFilter, journalDirectionFilter, journalAccountFilter, unclassifiedOnly]);
 
   useEffect(() => {
     if (tab === 'unit') {
@@ -1604,6 +1629,19 @@ const FinanceOverviewPageContent: React.FC = () => {
             >
               {journalReviewOpen ? 'Вернуться в журнал' : 'Разобрать платежи'}
             </Button>
+            <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap
+              sx={{ ml: { lg: 'auto' } }}>
+              <IconButton size="small" aria-label="Предыдущий день" title="Предыдущий день"
+                onClick={() => shiftDay(-1)}>‹</IconButton>
+              <TextField type="date" label="За день" size="small" value={journalDay}
+                InputLabelProps={{ shrink: true }}
+                onChange={event => {
+                  if (!event.target.validity.badInput && event.target.value !== journalDay) chooseDay(event.target.value);
+                }} />
+              <Button variant="outlined" onClick={() => shiftDay(1)}>Следующий день ›</Button>
+              {journalDay ? <Button onClick={() => chooseDay('')}>К периоду</Button>
+                : <Button onClick={() => chooseDay(today())}>Сегодня</Button>}
+            </Stack>
             {isJournalMobile && (
               <Button size="small" onClick={() => setJournalFiltersOpen((open) => !open)}
                 aria-expanded={journalFiltersOpen} aria-controls="journal-filter-panel">
@@ -1635,14 +1673,14 @@ const FinanceOverviewPageContent: React.FC = () => {
           )}
           <Collapse in={!isJournalMobile || journalFiltersOpen} id="journal-filter-panel">
             <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
-              <Stack direction="row" spacing={1}>
+              {!journalDay && <Stack direction="row" spacing={1}>
                 <TextField label="С" type="date" size="small" value={journalFrom}
                   onChange={(event) => setJournalFrom(event.target.value)} InputLabelProps={{ shrink: true }}
                   sx={{ minWidth: 0 }} />
                 <TextField label="По" type="date" size="small" value={journalTo}
                   onChange={(event) => setJournalTo(event.target.value)} InputLabelProps={{ shrink: true }}
                   sx={{ minWidth: 0 }} />
-              </Stack>
+              </Stack>}
               <FormControl size="small" sx={{ minWidth: { sm: 165 } }}>
                 <InputLabel id="journal-account-label">Счёт журнала</InputLabel>
                 <Select labelId="journal-account-label" label="Счёт журнала" value={journalAccountFilter}
@@ -1658,7 +1696,7 @@ const FinanceOverviewPageContent: React.FC = () => {
                   <MenuItem value="all">Все</MenuItem>
                   <MenuItem value="income">Доход</MenuItem>
                   <MenuItem value="expense">Расход</MenuItem>
-                  <MenuItem value="transfer">Перевод</MenuItem>
+                  {!journalDay && <MenuItem value="transfer">Перевод</MenuItem>}
                 </Select>
               </FormControl>
               <Button variant={unclassifiedOnly ? 'contained' : 'outlined'}
@@ -1699,7 +1737,7 @@ const FinanceOverviewPageContent: React.FC = () => {
           {!journalLoading && !journalReviewOpen && (
             <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap aria-label="Итого за период">
               <Typography variant="caption" color="text.secondary">
-                {displayedJournalRows.length} оп. · {journalFrom || '…'} — {journalTo || '…'}
+                {displayedJournalRows.length} оп. · {journalDay ? format(parseISO(journalDay), 'dd.MM.yyyy') : `${journalFrom || '…'} — ${journalTo || '…'}`}
               </Typography>
               <Typography variant="caption" color="success.main">Доходы: {rub(journalTotals.income)}</Typography>
               <Typography variant="caption" color="error.main">Расходы: {rub(journalTotals.expense)}</Typography>

@@ -27,6 +27,7 @@ import {
   TableBody,
   TableCell,
   TableContainer,
+  Pagination,
   TableHead,
   TableRow,
   TableSortLabel,
@@ -79,6 +80,7 @@ type TargetOption = { id: number; code: string; name: string; is_active?: boolea
 type AccountOption = { id: number; code: string; name: string; owner_scope?: string; is_active?: boolean };
 type ExpensePreset = { label: string; targetId: number; accountId: number; articleId: number };
 const PRESET_LIMIT = 5;
+const JOURNAL_PAGE_SIZE = 25;
 const JOURNAL_LIMIT = 5000;
 const presetIdentity = (preset: ExpensePreset) => `${preset.targetId}:${preset.accountId}:${preset.articleId}`;
 
@@ -828,7 +830,7 @@ const FinanceOverviewPageContent: React.FC = () => {
     rowId: number,
     payload: Parameters<typeof financeApi.updateTransaction>[1]
   ) => {
-    const previousRows = journalRows;
+    const previousRow = journalRows.find(row => row.id === rowId);
     const target = 'target_id' in payload
       ? targets.find((item) => item.id === payload.target_id)
       : undefined;
@@ -862,7 +864,7 @@ const FinanceOverviewPageContent: React.FC = () => {
         }, 400);
       }
     } catch (err: any) {
-      setJournalRows(previousRows);
+      if (previousRow) setJournalRows(rows => rows.map(row => row.id === rowId ? previousRow : row));
       setError(err?.response?.data?.detail || err?.message || 'Не удалось обновить операцию');
     }
   };
@@ -930,6 +932,25 @@ const FinanceOverviewPageContent: React.FC = () => {
   const displayedJournalRows = useMemo(() =>
     needsAssignmentOnly ? scopedJournalRows.filter(needsAssignment) : scopedJournalRows,
   [needsAssignmentOnly, scopedJournalRows]);
+
+  const [journalPage, setJournalPage] = useState(1);
+  const journalStart = useRef<HTMLDivElement>(null);
+  const recentArticles = useRef(new Map<string, number>());
+  useEffect(() => {
+    setJournalPage(1);
+  }, [journalFrom, journalTo, journalTargetFilter, journalDirectionFilter, journalAccountFilter,
+    unclassifiedOnly, needsAssignmentOnly, journalSort]);
+  const pageCount = Math.max(1, Math.ceil(displayedJournalRows.length / JOURNAL_PAGE_SIZE));
+  const page = Math.min(journalPage, pageCount);
+  const pageRows = displayedJournalRows.slice((page - 1) * JOURNAL_PAGE_SIZE, page * JOURNAL_PAGE_SIZE);
+  const selectedOnPage = pageRows.filter(row => selectedRowIds.has(row.id)).length;
+  const journalPager = pageCount > 1 && (
+    <Pagination size="small" count={pageCount} page={page} siblingCount={isJournalMobile ? 0 : 1}
+      onChange={(_, next) => {
+        setJournalPage(next);
+        journalStart.current?.scrollIntoView({ block: 'start' });
+      }} />
+  );
 
   const isAcademyPaymentInReview = useCallback((row: FinanceLedgerBankRow) => {
     const account = accounts.find((item) => item.id === row.account_id);
@@ -1120,10 +1141,13 @@ const FinanceOverviewPageContent: React.FC = () => {
 
   const toggleSelectAllVisible = () => {
     setSelectedRowIds((prev) => {
-      if (displayedJournalRows.length > 0 && displayedJournalRows.every((row) => prev.has(row.id))) {
-        return new Set();
+      const next = new Set(prev);
+      const clear = pageRows.every(row => prev.has(row.id));
+      for (const row of pageRows) {
+        if (clear) next.delete(row.id);
+        else next.add(row.id);
       }
-      return new Set(displayedJournalRows.map((row) => row.id));
+      return next;
     });
   };
 
@@ -1762,6 +1786,11 @@ const FinanceOverviewPageContent: React.FC = () => {
             >
               Применить к выбранным
             </Button>
+            {pageCount > 1 && selectedOnPage === pageRows.length && selectedRowIds.size < displayedJournalRows.length && (
+              <Button size="small" onClick={() => setSelectedRowIds(new Set(displayedJournalRows.map(row => row.id)))}>
+                Выбрать все операции по фильтру ({displayedJournalRows.length})
+              </Button>
+            )}
             <Button size="small" onClick={() => setSelectedRowIds(new Set())}>
               Отменить выбор
             </Button>
@@ -1769,10 +1798,13 @@ const FinanceOverviewPageContent: React.FC = () => {
         </Paper>
       )}
 
+      <div ref={journalStart} style={{ scrollMarginTop: 80 }}>
+        {journalPager}
+      </div>
       {journalLoading && <LinearProgress />}
       {isJournalMobile && (
         <Stack spacing={1.25}>
-          {displayedJournalRows.map((row) => {
+          {pageRows.map((row) => {
             const accountLabel = row.transfer_group_id
               ? `${row.account_name || row.account_code || '?'} → ${row.to_account_name || row.to_account_code || '?'}`
               : (row.account_name || row.account_code || '—');
@@ -1943,8 +1975,9 @@ const FinanceOverviewPageContent: React.FC = () => {
               <TableCell padding="checkbox">
                 <Checkbox
                   size="small"
-                  indeterminate={selectedRowIds.size > 0 && selectedRowIds.size < displayedJournalRows.length}
-                  checked={displayedJournalRows.length > 0 && selectedRowIds.size === displayedJournalRows.length}
+                  inputProps={{ 'aria-label': 'Выбрать все операции на странице' }}
+                  indeterminate={selectedOnPage > 0 && selectedOnPage < pageRows.length}
+                  checked={pageRows.length > 0 && selectedOnPage === pageRows.length}
                   onChange={toggleSelectAllVisible}
                 />
               </TableCell>
@@ -1977,8 +2010,12 @@ const FinanceOverviewPageContent: React.FC = () => {
             </TableRow>
           </TableHead>
           <TableBody>
-            {displayedJournalRows.map((row) => {
+            {pageRows.map((row) => {
+              const articleKey = `${row.target_id}:${row.direction}`;
+              const recentId = recentArticles.current.get(articleKey);
               const rowArticles = articlesForTarget(row.target_id, row.direction);
+              const recentIndex = rowArticles.findIndex(article => article.id === recentId);
+              if (recentIndex > 0) rowArticles.unshift(...rowArticles.splice(recentIndex, 1));
               const selectedArticle = rowArticles.find((article) => article.id === row.article_id) || null;
               return (
               <TableRow key={row.id} selected={selectedRowIds.has(row.id)}>
@@ -2060,11 +2097,14 @@ const FinanceOverviewPageContent: React.FC = () => {
                     <Autocomplete
                       size="small"
                       sx={{ minWidth: 200 }}
+                      openOnFocus
+                      autoHighlight
                       options={rowArticles}
                       value={selectedArticle}
                       getOptionLabel={(option) => option.name}
                       isOptionEqualToValue={(option, value) => option.id === value.id}
                       onChange={async (_event, value) => {
+                        if (value) recentArticles.current.set(articleKey, value.id);
                         await updateJournalTransaction(row.id, { article_id: value ? value.id : null });
                       }}
                       renderInput={(params) => (
@@ -2134,6 +2174,7 @@ const FinanceOverviewPageContent: React.FC = () => {
         </TableContainer>
       </Paper>
       )}
+      {journalPager}
         </>
       )}
     </Stack>

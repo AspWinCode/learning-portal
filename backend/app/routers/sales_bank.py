@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from jose import jwt
-from sqlalchemy import or_
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import db_transaction, get_db
@@ -277,7 +277,8 @@ def _find_existing_bank_transaction(
             if strategy == "tochka_qr_order":
                 # Один заказ может подтвердить только одно зачисление и наоборот.
                 ids = {candidate.operation_id} | {ext for _, ext in aliases.get(candidate.id, ())}
-                if len(ids) > 1:
+                # The statement ID can already be attached to a webhook.
+                if len({key for key in ids if not key.startswith("cbs-tb;")}) > 1:
                     continue
             if strategy:
                 pairs.append((candidate, strategy))
@@ -285,7 +286,6 @@ def _find_existing_bank_transaction(
             return pairs[0]
         if pairs:
             return None, ""
-
 
     picked, strategy = pick_semantic_match(
         candidates,
@@ -341,6 +341,12 @@ def _resolve_bank_transaction(
     incoming: IncomingBankOperation,
 ) -> Tuple[Optional[BankTransaction], str]:
     """Находит существующую операцию или возвращает (None, '') — тогда создаём новую."""
+    # Serialize overlapping webhook and statement deliveries until commit.
+    if account_id and db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"tochka:{account_id}:{incoming.canonical_date}:{incoming.amount:.2f}"},
+        )
     bank_transaction, strategy = _find_existing_bank_transaction(db, account_id, incoming)
     if bank_transaction is not None and strategy != STRATEGY_EXACT:
         _log_merge(bank_transaction, incoming, strategy)
@@ -432,6 +438,8 @@ def _upsert_tochka_bank_transaction(
 
     incoming = _incoming_operation(transaction, source, operation_id, payer_phone or "")
     bank_transaction, _strategy = _resolve_bank_transaction(db, account_id, incoming)
+    if bank_transaction is not None and bank_transaction.status == BankTransactionStatus.IGNORED.value:
+        return bank_transaction
     if bank_transaction is None:
         bank_transaction = BankTransaction(
             operation_id=operation_id,
@@ -451,10 +459,11 @@ def _upsert_tochka_bank_transaction(
             bank_transaction.payer_phone = None
         elif payer_phone:
             bank_transaction.payer_phone = payer_phone
-        if payer_name and not _should_keep_existing_payer_name(bank_transaction.payer_name, payer_name):
+        previous_name = bank_transaction.payer_name
+        if payer_name and not _should_keep_existing_payer_name(previous_name, payer_name):
             bank_transaction.payer_name = payer_name[:512]
         bank_transaction.payment_date = tx_date or bank_transaction.payment_date
-        if incoming.purpose and not bank_transaction.purpose:
+        if incoming.purpose and (not bank_transaction.purpose or _strategy == "generic_to_real" and is_generic_counterparty(previous_name)):
             bank_transaction.purpose = incoming.purpose[:512]
         if is_expense and bank_transaction.status != BankTransactionStatus.APPLIED.value:
             bank_transaction.status = BankTransactionStatus.EXPENSE.value
@@ -533,10 +542,11 @@ def do_tochka_import_and_apply(
                         bank_transaction.payer_phone = None
                     elif payer_phone:
                         bank_transaction.payer_phone = payer_phone
-                    if payer_name and not _should_keep_existing_payer_name(bank_transaction.payer_name, payer_name):
+                    previous_name = bank_transaction.payer_name
+                    if payer_name and not _should_keep_existing_payer_name(previous_name, payer_name):
                         bank_transaction.payer_name = payer_name[:512]
                     bank_transaction.payment_date = tx_date or bank_transaction.payment_date
-                    if incoming.purpose and not bank_transaction.purpose:
+                    if incoming.purpose and (not bank_transaction.purpose or _strategy == "generic_to_real" and is_generic_counterparty(previous_name)):
                         bank_transaction.purpose = incoming.purpose[:512]
                     if not is_expense:
                         payer_phone = normalize_phone(bank_transaction.payer_phone or "") or payer_phone

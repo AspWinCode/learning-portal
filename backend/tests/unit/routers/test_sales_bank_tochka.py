@@ -472,3 +472,15 @@ def test_fee_requires_matching_qr(import_row):
     first = import_row("fee", name, fee, "expense")
     assert import_row("repeat", name, fee, "expense").id == first.id
     assert import_row("another", name, fee.replace("G6", "G7"), "expense").id != first.id
+
+
+@pytest.mark.parametrize("sequence", ["qso", "soq", "osq", "sqo", "oqs", "qos"])
+def test_three_tochka_deliveries(import_row, sequence):
+    rows = {
+        "q": ("qr", FULL, QR),
+        "o": ("order", SHORT, "Оплата заказа #123456-12"),
+        "s": ("cbs-tb;123", 'ООО "Банк Точка"', QR),
+    }
+    ids = {import_row(*rows[key]).id for key in sequence * 2}
+    assert len(ids) == 1
+    assert import_row(*rows["o"]).payer_name == FULL

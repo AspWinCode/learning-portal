@@ -91,6 +91,8 @@ def reconcile_generic_income(db: Session, payment_date: str, amount: float) -> L
     day = normalize_bank_operation_date(payment_date)
     if not day or not amount:
         return []
+    # Session autoflush is disabled. Include pending aliases and journal rows.
+    db.flush()
     rows = (
         db.query(BankTransaction)
         .filter(

@@ -309,6 +309,10 @@ def tochka_pair_strategy(candidate: Any, incoming: IncomingBankOperation) -> Opt
     other = normalize_phone_digits(incoming.payer_phone)
     if phone and other and phone != other:
         return None
+    if left == right and _QR_CREDIT.match(left) and (
+        is_generic_counterparty(candidate.payer_name) or is_generic_counterparty(incoming.payer_name)
+    ):
+        return "tochka_same_qr"
     if _QR_CREDIT.match(left) and _ORDER.match(right):
         compatible = abbreviated_payer(candidate.payer_name, incoming.payer_name)
     elif _ORDER.match(left) and _QR_CREDIT.match(right):

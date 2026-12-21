@@ -57,5 +57,5 @@ jobs:
         run: |
           python -m pip install -r ../backend/requirements.txt
           npx playwright install --with-deps --only-shell chromium
-      - name: E2E login (Chromium + FastAPI)
+      - name: Frontend E2E suite (Chromium + FastAPI)
         run: npm run test:e2e

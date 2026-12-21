@@ -17,6 +17,7 @@ test('SMM: отдельная аналитика, фильтры и отсутс
       const row = { dimension: 'rubric', label: 'Советы родителям', posts: 4, measured_posts: 3, median: 210 };
       return route.fulfill({ json: { channels: [
         { channel: 'telegram', posts: 2, metrics_posts: 0, totals: {}, slices: [], suggestions: [] },
+        { channel: 'zen', posts: 1, metrics_posts: 0, totals: {}, slices: [], suggestions: [] },
         { channel: 'max', posts: 7, metrics_posts: 6, updated_at: '2026-12-19T04:00:00Z',
           primary_metric: url.searchParams.get('metric') === 'saved' ? 'saved' : 'views',
           totals: { views: { total: 1300, posts: 6 }, likes: { total: 0, posts: 1 } },
@@ -29,7 +30,10 @@ test('SMM: отдельная аналитика, фильтры и отсутс
   await page.goto('/smm-projects');
   await page.getByRole('tab', { name: 'Аналитика', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Аналитика соцсетей' })).toBeVisible();
-  await expect(page.getByText('LMS пока не собирает статистику этой площадки.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Telegram' })
+    .getByText('Статистика по этим публикациям ещё не получена.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Дзен' })
+    .getByText('LMS пока не собирает статистику этой площадки.')).toBeVisible();
   await expect(page.getByText(/Попробуйте ещё один пост.*Советы родителям/)).toBeVisible();
   await expect(page.getByRole('region', { name: 'MAX' }).getByText('0', { exact: true })).toBeVisible();
   await page.getByRole('combobox', { name: 'Период' }).click();

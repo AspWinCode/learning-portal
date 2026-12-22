@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from fastapi.routing import APIRoute
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -104,7 +105,19 @@ def api(monkeypatch):
     app.include_router(codelab.router, prefix="/codelab")
     app.include_router(student_portal.router, prefix="/student-portal")
     app.dependency_overrides[get_db] = db_override
-    app.dependency_overrides[auth.get_current_active_user] = lambda: actor
+    # FastAPI captures callable identities at route registration. The full unit suite
+    # reloads app.auth in test_auth_security, so the current module attribute is
+    # not necessarily the dependency registered in the existing routers.
+    def override_auth(dependant):
+        if getattr(dependant.call, "__module__", None) == "app.auth" and getattr(dependant.call, "__name__", None) == "get_current_active_user":
+            app.dependency_overrides[dependant.call] = lambda: actor
+        for child in dependant.dependencies:
+            override_auth(child)
+
+    for route in app.routes:
+        if isinstance(route, APIRoute):
+            override_auth(route.dependant)
+
     monkeypatch.setattr(auth, "has_permission", lambda user, perm: (
         perm == "parent_dashboard.access" if user.role == UserRole.PARENT else perm in ("codelab.access", "student_portal.view_student")
     ))

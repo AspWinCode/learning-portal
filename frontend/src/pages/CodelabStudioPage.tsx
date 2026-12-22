@@ -292,6 +292,7 @@ export default function CodelabStudioPage() {
   const { user } = useAuth();
   const canManage = hasPermission(user, 'codelab.manage');
   const isAdmin = ['admin', 'owner'].includes(getEffectiveRole(user) || '');
+  const canViewAnalytics = ['admin', 'owner', 'methodist'].includes(getEffectiveRole(user) || '');
   const [tab, setTab] = useState<TabKey>(canManage ? 'courses' : 'submissions');
   const [toast, setToast] = useState<Toast>(null);
 
@@ -302,12 +303,12 @@ export default function CodelabStudioPage() {
         <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
           {canManage && <Tab value="courses" label="Курсы" />}
           <Tab value="submissions" label="Посылки учеников" />
-          <Tab value="analytics" label="Аналитика" />
+          {canViewAnalytics && <Tab value="analytics" label="Аналитика" />}
           {isAdmin && <Tab value="status" label="Статус" />}
         </Tabs>
         {tab === 'courses' && canManage && <CoursesTab onToast={setToast} />}
         {tab === 'submissions' && <SubmissionsTab onToast={setToast} />}
-        {tab === 'analytics' && <AnalyticsTab onToast={setToast} />}
+        {tab === 'analytics' && canViewAnalytics && <AnalyticsTab onToast={setToast} />}
         {tab === 'status' && isAdmin && <StatusTab onToast={setToast} />}
       </Box>
       <Snackbar open={!!toast} autoHideDuration={4000} onClose={() => setToast(null)}>

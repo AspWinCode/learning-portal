@@ -18,6 +18,8 @@ from app.models import (
     ActionLog,
     Group,
     GroupStudent,
+    GroupStatus,
+    GroupProgram,
     Student,
     StudentCourseProgress,
     StudentStatus,
@@ -104,6 +106,34 @@ def _trainer_student_context(db: Session, trainer_id: int) -> dict[int, dict]:
     }
 
 
+def _trainer_codelab_course_ids(db: Session, trainer_id: int, student_id: int) -> set[int]:
+    """Explicit assignment through *active* groups/programs, never title inference."""
+    rows = (
+        db.query(CourseCatalogItem.code)
+        .join(GroupProgram, GroupProgram.program_id == CourseCatalogItem.program_id)
+        .join(Program, Program.id == GroupProgram.program_id)
+        .join(Group, Group.id == GroupProgram.group_id)
+        .join(GroupStudent, GroupStudent.group_id == Group.id)
+        .join(Student, Student.id == GroupStudent.student_id)
+        .filter(
+            GroupStudent.student_id == student_id,
+            Student.status == StudentStatus.ACTIVE,
+            GroupStudent.left_at.is_(None),
+            Group.trainer_id == trainer_id,
+            Group.status == GroupStatus.ACTIVE,
+            Program.status == ProgramStatus.ACTIVE,
+            CourseCatalogItem.is_active.is_(True),
+            CourseCatalogItem.code.like("codelab-%"),
+        )
+        .all()
+    )
+    result = set()
+    for (code,) in rows:
+        suffix = code.removeprefix("codelab-")
+        if suffix.isascii() and suffix.isdigit() and int(suffix) > 0 and code == codelab_course_code(int(suffix)):
+            result.add(int(suffix))
+    return result
+
 @router.get("/students/{student_id}/progress", response_model=CodelabStudentProgress)
 async def get_student_progress(
     student_id: int,
@@ -112,34 +142,64 @@ async def get_student_progress(
 ):
     """Прогресс ученика на Codelab. Доступно служебным ролям с codelab.access
     (тренер/методист), а также родителю — только для своих активных детей."""
-    is_staff = auth.has_permission(current_user, "codelab.access")
+    role = auth.resolve_effective_role(current_user)
+    is_staff = role in (UserRole.OWNER, UserRole.ADMIN, UserRole.METHODIST, UserRole.TRAINER) and auth.has_permission(current_user, "codelab.access")
     is_own_child = False
     if not is_staff and auth.has_permission(current_user, "parent_dashboard.access"):
-        student = (
-            db.query(Student)
+        is_own_child = db.query(Student.id).filter(
+            Student.id == student_id,
+            Student.parent_id == current_user.id,
+            Student.status == StudentStatus.ACTIVE,
+        ).first() is not None
+    if not is_staff and not is_own_child:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions")
+    trainer_scope = None
+    if is_staff and role == UserRole.TRAINER:
+        assigned = (
+            db.query(GroupStudent.student_id)
+            .join(Group, Group.id == GroupStudent.group_id)
+            .join(Student, Student.id == GroupStudent.student_id)
             .filter(
-                Student.id == student_id,
-                Student.parent_id == current_user.id,
+                GroupStudent.student_id == student_id,
+                GroupStudent.left_at.is_(None),
+                Group.trainer_id == current_user.id,
+                Group.status == GroupStatus.ACTIVE,
                 Student.status == StudentStatus.ACTIVE,
             )
             .first()
         )
-        is_own_child = student is not None
-    if not is_staff and not is_own_child:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions")
+        if assigned is None:
+            raise HTTPException(status_code=403, detail="Доступно только для учеников вашей активной группы")
+        trainer_scope = _trainer_codelab_course_ids(db, current_user.id, student_id)
+        if not trainer_scope:
+            return CodelabStudentProgress(started=True, scope_limited=True, scope_notice="К программам вашей активной группы не привязано ни одного активного курса Codelab.")
 
     student = db.query(Student).filter(Student.id == student_id).first()
     if not student:
         raise HTTPException(status_code=404, detail="Ученик не найден")
-
     try:
-        overview = await fetch_student_codelab_progress(student_id)
+        overview = await fetch_student_codelab_progress(student_id, detail=is_staff)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Codelab недоступен: {e}")
 
     if not overview:
-        return CodelabStudentProgress(started=False)
-    return CodelabStudentProgress(started=True, **overview)
+        return CodelabStudentProgress(started=False, scope_limited=trainer_scope is not None)
+    result = CodelabStudentProgress(started=True, **overview)
+    if not is_staff:
+        for course in result.courses:
+            for item in course.items:
+                item.quiz_attempts = []
+                item.interactive_practice = None
+    if trainer_scope is not None:
+        result.courses = [course for course in result.courses if course.course_id in trainer_scope]
+        result.points_total = sum(course.points for course in result.courses)
+        result.checklist_steps_total = sum(course.checklist_steps_total for course in result.courses)
+        result.checklist_steps_done = sum(course.checklist_steps_done for course in result.courses)
+        result.rank_name = None  # global rank includes unrelated courses
+        result.recent_submissions = [row for row in result.recent_submissions if row.course_id in trainer_scope]
+        result.scope_limited = True
+        result.scope_notice = "Показаны только курсы, привязанные к программам вашей активной группы."
+    return result
 
 
 # ─── Вебхук публикации курса / сдачи проекта ────────────────────────────────
@@ -1227,6 +1287,8 @@ async def list_pending_project_reviews(
 @router.get("/admin/courses/{course_id}/analytics")
 async def admin_get_course_analytics(course_id: int, current_user: User = Depends(_access)):
     """ANA-001/002/005: агрегаты курса и рейтинг задач по сложности."""
+    if auth.resolve_effective_role(current_user) not in (UserRole.OWNER, UserRole.ADMIN, UserRole.METHODIST):
+        raise HTTPException(status_code=403, detail="Аналитика всего курса доступна методисту или администратору")
     try:
         return await cl.get_course_analytics(current_user, course_id)
     except CodelabError as e:

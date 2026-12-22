@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -49,6 +49,7 @@ import { getStudentKodexDetail, KodexStudentDetail } from '../services/kodexApi'
 import { getStudentTechnoLabProgress, TechnoLabStudentProgress } from '../services/technolabApi';
 import { getStudentPixelForgeProgress, PixelForgeStudentProgress } from '../services/pixelforgeApi';
 import { getStudentCodelabProgress, CodelabStudentProgress } from '../services/codelabApi';
+import CodelabProgressPanel from './CodelabProgressPanel';
 import { Student, Abonement, AbsenceFollowUp, AbsenceFollowUpStage, StudentAccount, StudentAccountTransaction, StudentCard, StudentTimelineEvent, CourseCatalogItemOut, StudentPortalAdminView } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { getEffectiveRole, hasPermission } from '../utils/permissions';
@@ -194,6 +195,15 @@ const StudentDetailPopup: React.FC<StudentDetailPopupProps> = ({ open, onClose, 
   const [codelabDetailOpen, setCodelabDetailOpen] = useState(false);
   const [codelabDetailLoading, setCodelabDetailLoading] = useState(false);
   const [codelabDetailError, setCodelabDetailError] = useState<string | null>(null);
+  const codelabRequest = useRef(0);
+  useEffect(() => {
+    codelabRequest.current += 1;
+    setCodelabDetail(null);
+    setCodelabDetailOpen(false);
+    setCodelabDetailError(null);
+    setCodelabDetailLoading(false);
+    return () => { codelabRequest.current += 1; };
+  }, [open, studentId, user?.id]);
   const [portalView, setPortalView] = useState<StudentPortalAdminView | null>(null);
   const [catalog, setCatalog] = useState<CourseCatalogItemOut[]>([]);
   const [portalLoading, setPortalLoading] = useState(false);
@@ -508,22 +518,24 @@ const StudentDetailPopup: React.FC<StudentDetailPopupProps> = ({ open, onClose, 
   const handleToggleCodelabDetail = async () => {
     if (codelabDetailOpen) {
       setCodelabDetailOpen(false);
+      codelabRequest.current += 1;
+      setCodelabDetailLoading(false);
       return;
     }
     setCodelabDetailOpen(true);
     if (!studentId || codelabDetail) return;
+    const request = ++codelabRequest.current;
     setCodelabDetailLoading(true);
     setCodelabDetailError(null);
     try {
       const detail = await getStudentCodelabProgress(studentId);
-      setCodelabDetail(detail);
+      if (request === codelabRequest.current) setCodelabDetail(detail);
     } catch (err: any) {
-      setCodelabDetailError(err.response?.data?.detail || err.message || 'Не удалось загрузить прогресс из Codelab');
+      if (request === codelabRequest.current) setCodelabDetailError(err.response?.data?.detail || err.message || 'Не удалось загрузить прогресс из Codelab');
     } finally {
-      setCodelabDetailLoading(false);
+      if (request === codelabRequest.current) setCodelabDetailLoading(false);
     }
   };
-
   const handleCreateAccount = async () => {
     if (!studentId || !newAccountName.trim()) return;
     setAccountsLoading(true);
@@ -1775,68 +1787,7 @@ const StudentDetailPopup: React.FC<StudentDetailPopupProps> = ({ open, onClose, 
                                 Ученик ещё не заходил в Codelab.
                               </Typography>
                             )}
-                            {!codelabDetailLoading && codelabDetail?.started && (
-                              <Stack spacing={1.5}>
-                                <Typography variant="caption" color="text.secondary">
-                                  Баллы: {codelabDetail.points_total}
-                                  {codelabDetail.rank_name ? ` · ${codelabDetail.rank_name}` : ''}
-                                </Typography>
-                                <Typography variant="caption" color="text.secondary">
-                                  Чек-листы: {codelabDetail.checklist_steps_done} / {codelabDetail.checklist_steps_total} шагов
-                                </Typography>
-                                {codelabDetail.courses.length === 0 ? (
-                                  <Typography variant="caption" color="text.secondary">Курсов ещё не открывал.</Typography>
-                                ) : (
-                                  <Stack spacing={1}>
-                                    {codelabDetail.courses.map((c) => (
-                                      <Box key={c.course_id} sx={{ p: 1, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
-                                        <Stack direction="row" justifyContent="space-between" alignItems="center">
-                                          <Typography variant="body2" fontWeight={500}>{c.course_title}</Typography>
-                                          <Chip size="small" label={`${c.points} б.`} variant="outlined" />
-                                        </Stack>
-                                        <Typography variant="caption" color="text.secondary">
-                                          Решено задач: {c.tasks_solved} / {c.tasks_total}
-                                        </Typography>
-                                        <Typography variant="caption" color="text.secondary" display="block">
-                                          Чек-лист: {c.checklist_steps_done} / {c.checklist_steps_total} шагов
-                                        </Typography>
-                                        {c.items && c.items.length > 0 && (
-                                          <Stack spacing={0.25} sx={{ mt: 0.75 }}>
-                                            {c.items.map((item) => (
-                                              <Typography key={item.item_id} variant="caption" color="text.secondary">
-                                                {item.completed ? '✓' : '○'} {item.title} · попыток: {item.attempts}
-                                                {item.step_total > 0 ? ` · шаги: ${item.step_checks.filter(Boolean).length}/${item.step_total}` : ''}
-                                                {item.last_verdict ? ` · ${item.last_verdict}` : ''}
-                                              </Typography>
-                                            ))}
-                                          </Stack>
-                                        )}
-                                      </Box>
-                                    ))}
-                                  </Stack>
-                                )}
-                                {codelabDetail.recent_submissions.length > 0 && (
-                                  <Box>
-                                    <Typography variant="caption" fontWeight={600} color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
-                                      Последние посылки
-                                    </Typography>
-                                    <Stack spacing={0.5}>
-                                      {codelabDetail.recent_submissions.map((s) => (
-                                        <Stack key={s.id} direction="row" justifyContent="space-between" alignItems="center" sx={{ px: 1, py: 0.5, bgcolor: 'action.hover', borderRadius: 1 }}>
-                                          <Typography variant="caption">{s.task_title}</Typography>
-                                          <Chip
-                                            size="small"
-                                            label={s.verdict || s.status}
-                                            color={s.verdict === 'Accepted' ? 'success' : s.verdict ? 'error' : 'default'}
-                                            variant="outlined"
-                                          />
-                                        </Stack>
-                                      ))}
-                                    </Stack>
-                                  </Box>
-                                )}
-                              </Stack>
-                            )}
+                            {!codelabDetailLoading && !codelabDetailError && codelabDetail?.started && <CodelabProgressPanel progress={codelabDetail}/>}
                           </Box>
                         </Collapse>
                       </Box>

@@ -1180,6 +1180,7 @@ const StudentsPage: React.FC = () => {
   };
 
   if (!hasFullStudentsView) {
+    const canOpenCard = effectiveRole === 'trainer' && hasPermission(user, 'student_portal.view_student');
     return (
       <Layout>
         <Typography variant="h4" gutterBottom>
@@ -1191,7 +1192,7 @@ const StudentsPage: React.FC = () => {
               <TableRow>
                 <TableCell>ФИО</TableCell>
                 <TableCell>Программа</TableCell>
-                <TableCell>Статус</TableCell>
+                <TableCell>Статус</TableCell>{canOpenCard&&<TableCell>Кабинет</TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -1199,12 +1200,13 @@ const StudentsPage: React.FC = () => {
                 <TableRow key={student.id}>
                   <TableCell>{student.full_name}</TableCell>
                   <TableCell>{getStudentProgramLabel(student)}</TableCell>
-                  <TableCell>{student.status === 'active' ? 'Активен' : 'Архивирован'}</TableCell>
+                  <TableCell>{student.status === 'active' ? 'Активен' : 'Архивирован'}</TableCell>{canOpenCard&&<TableCell><Button size="small" onClick={()=>setStudentDetailId(student.id)}>Карточка</Button></TableCell>}
                 </TableRow>
               ))}
             </TableBody>
           </Table>
         </TableContainer>
+        {canOpenCard&&<StudentDetailPopup open={studentDetailId!==null} studentId={studentDetailId} onClose={()=>{setStudentDetailId(null);searchParams.delete('detail');setSearchParams(searchParams,{replace:true});}}/>}
       </Layout>
     );
   }

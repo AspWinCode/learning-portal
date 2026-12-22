@@ -22,6 +22,9 @@ import {
   Typography,
 } from '@mui/material';
 import Layout from '../components/Layout';
+import CodelabProgressDialog, { type ProgressStudent } from '../components/CodelabProgressDialog';
+import { useAuth } from '../contexts/AuthContext';
+import { hasPermission } from '../utils/permissions';
 import { trainerCockpitApi, trainerLessonsApi } from '../services/api';
 import { codelabStudioApi } from '../services/codelabApi';
 import type { TrainerLessonSlot } from '../types';
@@ -32,6 +35,9 @@ type AttendanceDraft = Record<number, boolean>;
 
 const TrainerCockpitPage: React.FC = () => {
   const navigate = useNavigate();
+  const { user }=useAuth();
+  const canViewCodelab=hasPermission(user,'codelab.access');
+  const [progressStudent,setProgressStudent]=useState<ProgressStudent|null>(null);
   const queryClient = useQueryClient();
   const setSelectedLesson = useTrainerCockpitStore((state) => state.setSelectedLesson);
   const setSelectedStudentId = useTrainerCockpitStore((state) => state.setSelectedStudentId);
@@ -191,8 +197,9 @@ const TrainerCockpitPage: React.FC = () => {
                                 <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{slot.group_name}</Typography>
                                 <Typography variant="body2" color="text.secondary">{slot.program_name || 'Без программы'} • {slot.students.length} учен.</Typography>
                                 <Stack direction="row" spacing={0.5} flexWrap="wrap" sx={{ mt: 1 }}>
-                                  {slot.students.map((student) => <Chip key={student.id} size="small" label={student.full_name} color={student.attended === true ? 'success' : student.attended === false ? 'error' : 'default'} variant="outlined" />)}
+                                  {slot.students.map((student) => <Chip key={student.id} size="small" label={student.full_name} clickable={canViewCodelab} onClick={canViewCodelab?()=>setProgressStudent({id:student.id,full_name:student.full_name}):undefined} title={canViewCodelab?`Прогресс Codelab: ${student.full_name}`:undefined} color={student.attended === true ? 'success' : student.attended === false ? 'error' : 'default'} variant="outlined" />)}
                                 </Stack>
+                                {canViewCodelab&&<Typography variant="caption" color="text.secondary" display="block">Нажмите на имя ученика, чтобы открыть прогресс Codelab.</Typography>}
                                 <Typography variant="caption" color="text.secondary">Посещаемость: {markedCount} из {slot.students.length}</Typography>
                               </Grid>
                               <Grid item xs={12} sm={3}>
@@ -339,6 +346,7 @@ const TrainerCockpitPage: React.FC = () => {
           </Button>
         </DialogActions>
       </Dialog>
+      {canViewCodelab&&<CodelabProgressDialog student={progressStudent} onClose={()=>setProgressStudent(null)}/>}
     </Layout>
   );
 };

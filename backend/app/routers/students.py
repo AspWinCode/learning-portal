@@ -128,8 +128,9 @@ def _ensure_student_read_access(db: Session, current_user: User, student: Studen
             GroupStudent.student_id == student.id,
             GroupStudent.left_at.is_(None),
             Group.trainer_id == current_user.id,
+            Group.status == 'active',
         ).first()
-        if not has_access:
+        if not has_access or student.status != StudentStatus.ACTIVE:
             raise HTTPException(status_code=403, detail="Not enough permissions")
     elif not auth.has_permission(current_user, "students.access"):
         raise HTTPException(status_code=403, detail="Not enough permissions")
@@ -174,6 +175,8 @@ def _build_students_query(
             .join(Group, Group.id == GroupStudent.group_id)
             .filter(
                 Group.trainer_id == current_user.id,
+                Group.status == 'active',
+                GroupStudent.left_at.is_(None),
                 Student.status == StudentStatus.ACTIVE,
             )
             .distinct()

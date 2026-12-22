@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Alert, Box, Button, Card, CardActionArea, CardContent, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, FormControlLabel, IconButton, List, ListItemText, Menu, MenuItem, Paper, Select,
-  Snackbar, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography,
+  Snackbar, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography, useMediaQuery,
 } from '@mui/material';
 import {
   Delete as DeleteIcon, DragIndicator as DragIndicatorIcon, ExpandLess as ExpandLessIcon,
@@ -16,7 +16,8 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from '@dnd-kit/utilities';
 import Layout from '../components/Layout';
 import NotesEditor from '../components/NotesEditor';
-import { INTERACTIVE_MARKER, isInteractiveLecture, parseInteractiveLecture } from '../utils/interactiveLectureFormat';
+import { isInteractiveLecture, parseInteractiveLecture, validateLectureFields } from '../utils/interactiveLectureFormat';
+import InteractiveLectureEditor, { newInteractiveSource, validateInteractiveMarkup } from '../components/InteractiveLectureEditor';
 import { useAuth } from '../contexts/AuthContext';
 import { getEffectiveRole, hasPermission } from '../utils/permissions';
 import {
@@ -325,6 +326,7 @@ interface NodeDialogState {
 }
 
 function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
+  const narrowEditor = useMediaQuery('(max-width:599px)');
   const { user } = useAuth();
   const canManage = hasPermission(user, 'codelab.manage');
   const [courses, setCourses] = useState<CodelabCourse[]>([]);
@@ -718,7 +720,7 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
 
   const saveNode = async () => {
     if (nodeDialog?.type === 'theory' && (interactiveSourceMode || isInteractiveLecture(nodeContent))) {
-      try { parseInteractiveLecture(nodeContent); } catch (error) { setInteractiveImportError(error instanceof Error ? error.message : 'Неверный интерактивный формат'); return; }
+      try { if(new TextEncoder().encode(nodeContent).length>8_000_000)throw new Error('Размер интерактивного урока превышает 8 МБ.'); const lesson=parseInteractiveLecture(nodeContent);validateLectureFields(lesson);validateInteractiveMarkup(lesson); } catch (error) { setInteractiveImportError(error instanceof Error ? error.message : 'Неверный интерактивный формат'); return; }
     }
     setInteractiveImportError('');
     if (!selected || !nodeDialog) return;
@@ -1210,7 +1212,8 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
       <Dialog
         open={!!nodeDialog && nodeDialog.type !== 'task' && nodeDialog.type !== 'snap_task' && nodeDialog.type !== 'gdevelop_task' && nodeDialog.type !== 'turtle_task' && nodeDialog.type !== 'quiz' && nodeDialog.type !== 'oge_task' && nodeDialog.type !== 'ege_task'}
         onClose={() => setNodeDialog(null)} fullWidth
-        maxWidth={nodeDialog?.type === 'theory' || nodeDialog?.type === 'project' ? 'md' : 'sm'}
+        maxWidth={nodeDialog?.type === 'theory' && interactiveSourceMode ? 'lg' : nodeDialog?.type === 'theory' || nodeDialog?.type === 'project' ? 'md' : 'sm'}
+        fullScreen={narrowEditor && nodeDialog?.type === 'theory' && interactiveSourceMode}
       >
         <DialogTitle>
           {nodeDialog?.editing ? 'Редактирование' : STRUCTURAL_TYPE_SET.has(nodeDialog?.type || '')
@@ -1221,32 +1224,34 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
           <TextField autoFocus fullWidth label="Заголовок" value={nodeTitle} onChange={(e) => setNodeTitle(e.target.value)} sx={{ mt: 1, mb: 2 }} />
           {nodeDialog?.type === 'theory' && (
             <Stack spacing={1} sx={{ mb: 2 }}>
-              <Typography variant="caption" color="text.secondary">Интерактивный материал: загрузите файл .clesson с поддерживаемыми заданиями и встроенными растровыми иллюстрациями. Произвольный JavaScript не выполняется.</Typography>
-              <Stack direction="row" flexWrap="wrap" spacing={1}>
+              <Box component={interactiveSourceMode || isInteractiveLecture(nodeContent) ? 'details' : 'div'} sx={{ minWidth: 0 }}>
+                {(interactiveSourceMode || isInteractiveLecture(nodeContent)) && <Typography component="summary" variant="body2" color="text.secondary" sx={{ cursor: 'pointer' }}>Дополнительные действия: импорт и экспорт</Typography>}
+                <Typography variant="caption" color="text.secondary">Интерактивный материал: загрузите файл .clesson с поддерживаемыми заданиями и встроенными растровыми иллюстрациями. Произвольный JavaScript не выполняется.</Typography>
+              <Stack direction="row" flexWrap="wrap" gap={1} sx={{ mt: 1 }}>
                 <Button component="label" variant="outlined" disabled={itemDetailLoading}>Импорт .clesson
                   <input hidden type="file" accept=".clesson,.txt,application/json,text/plain" onChange={async e => {
                     const file=e.target.files?.[0]; e.target.value=''; if(!file)return;
                     try{
                       if(file.size>8_000_000)throw new Error('Файл больше 8 МБ');
-                      const source=await file.text();parseInteractiveLecture(source);
+                      const source=await file.text();validateInteractiveMarkup(parseInteractiveLecture(source));
                       if(nodeContent.trim() && !window.confirm('Заменить текущий материал подготовленным интерактивным уроком?'))return;
                       setNodeContent(source);setInteractiveSourceMode(true);setInteractiveImportError('');
                     }catch(error){setInteractiveImportError(error instanceof Error?error.message:'Не удалось прочитать файл');}
                   }}/>
                 </Button>
                 {!interactiveSourceMode && !isInteractiveLecture(nodeContent) && <Button variant="outlined" disabled={itemDetailLoading} onClick={()=>{
-                  if(nodeContent.trim()&&!window.confirm('Заменить текущий текст исходным форматом интерактивного урока?'))return;
-                  setNodeContent(INTERACTIVE_MARKER+'\n');setInteractiveSourceMode(true);setInteractiveImportError('');
-                }}>Вставить исходный формат</Button>}
+                  if(nodeContent.trim()&&!window.confirm('Заменить текущий текст новой интерактивной лекцией?'))return;
+                  setNodeContent(newInteractiveSource());setInteractiveSourceMode(true);setInteractiveImportError('');
+                }}>Создать интерактивную лекцию</Button>}
                 {(interactiveSourceMode || isInteractiveLecture(nodeContent)) && <Button onClick={()=>{
                   const objectUrl=URL.createObjectURL(new Blob([nodeContent],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=objectUrl;a.download='interactive-lesson.clesson';a.click();setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
                 }}>Скачать исходник</Button>}
+              {(interactiveSourceMode || isInteractiveLecture(nodeContent)) && <Button color="warning" onClick={()=>{if(window.confirm('Заменить интерактивный исходник обычным пустым материалом?')){setInteractiveSourceMode(false);setNodeContent('');setInteractiveImportError('');}}}>Перейти к обычному материалу</Button>}
               </Stack>
+              </Box>
               {!!interactiveImportError&&<Alert severity="error">{interactiveImportError}</Alert>}
               {(interactiveSourceMode || isInteractiveLecture(nodeContent))&&<>
-                <Alert severity="info">Редактор исходного формата. После сохранения откройте «Предпросмотр как ученик» в черновике курса. Ответы предпросмотра не сохраняются.</Alert>
-                <Button color="warning" onClick={()=>{if(window.confirm('Заменить интерактивный исходник обычным пустым материалом?')){setInteractiveSourceMode(false);setNodeContent('');setInteractiveImportError('');}}}>Перейти к обычному материалу</Button>
-                <TextField multiline fullWidth minRows={6} maxRows={12} label="Интерактивный исходник" value={nodeContent} onChange={e=>{setNodeContent(e.target.value);setInteractiveImportError('');}}/>
+                {!itemDetailLoading&&<InteractiveLectureEditor source={nodeContent} onChange={v=>{setNodeContent(v);setInteractiveImportError('');}}/>}
               </>}
             </Stack>
           )}

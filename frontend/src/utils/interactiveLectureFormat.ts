@@ -19,9 +19,24 @@ function question(q: any): q is Question {
 }
 export function parseInteractiveLecture(content:string):Lesson {
   if(!isInteractiveLecture(content)||content.length>8_000_000)throw new Error('Неверный формат или файл больше допустимого размера (8 МБ).');
-  const data=JSON.parse(content.slice(INTERACTIVE_MARKER.length)) as Lesson;
+  let data:Lesson; try{data=JSON.parse(content.slice(INTERACTIVE_MARKER.length)) as Lesson;}catch{throw new Error('Неверный JSON. Проверьте исходник либо импортируйте корректный .clesson.');}
   if(!data||!string(data.title)||!string(data.theory,7_500_000)||!string(data.guided,100_000)||!string(data.projectIntro,10_000)||!strings(data.rubric,20)||!Array.isArray(data.practice)||!data.practice.length||data.practice.length>60||!Array.isArray(data.project)||data.project.length>30||!Array.isArray(data.exams)||!data.exams.length||data.exams.length>10||data.exams.some(e=>!Array.isArray(e)||!e.length||e.length>40)) throw new Error('Проверьте структуру интерактивного урока.');
   const all=[...data.practice,...data.project,...data.exams.flat()];
-  if(!all.every(question)||new Set(all.map(q=>q.id)).size!==all.length)throw new Error('Неверные вопросы или повторяющиеся идентификаторы.');
+  const invalid=all.findIndex(q=>!question(q)); if(invalid>=0)throw new Error('Проверьте тип, варианты и правильный ответ: '+(all[invalid]?.title||all[invalid]?.id||'вопрос '+(invalid+1))); if(new Set(all.map(q=>q.id)).size!==all.length)throw new Error('Повторяющиеся идентификаторы вопросов.');
   return data;
+}
+
+// Human-friendly validation of visible fields; the wire parser remains compatible.
+export function validateLectureFields(data:Lesson){
+  if(!data.title.trim())throw new Error('Введите заголовок внутри лекции.');
+  for(const [section,questions] of [['Практика',data.practice],['Проект',data.project],...data.exams.map((q,i)=>[`Контрольная ${i+1}`,q])] as [string,Question[]][]){
+    questions.forEach((q,i)=>{
+      const prefix=`${section}, задание ${i+1}: `;
+      if(!q.title.trim())throw new Error(prefix+'введите формулировку.');
+      const opts=q.type==='match'?(q.optionsByRow?.flat()||q.options||[]):q.options||[];
+      if(!opts.length||opts.some(x=>!x.trim())||q.prompts?.some(x=>!x.trim()))throw new Error(prefix+'заполните варианты и строки ответа.');
+      if(q.hints?.some(x=>!x.trim()))throw new Error(prefix+'заполните или удалите пустые подсказки.');
+    });
+  }
+  if(data.rubric.some(x=>!x.trim()))throw new Error('Заполните или удалите пустые критерии проекта.');
 }

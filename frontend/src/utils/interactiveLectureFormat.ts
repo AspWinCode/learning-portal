@@ -48,15 +48,17 @@ function question(q: any): q is Question {
 export function parseInteractiveLecture(content:string):Lesson {
   if(!isInteractiveLecture(content)||content.length>8_000_000)throw new Error('Неверный формат или файл больше допустимого размера (8 МБ).');
   let data:Lesson; try{data=JSON.parse(content.slice(INTERACTIVE_MARKER.length)) as Lesson;}catch{throw new Error('Неверный JSON. Проверьте исходник либо импортируйте корректный .clesson.');}
-  if(!data||!string(data.title)||!string(data.theory,7_500_000)||!string(data.guided,100_000)||!string(data.projectIntro,10_000)||!strings(data.rubric,20)||!Array.isArray(data.practice)||!data.practice.length||data.practice.length>60||!Array.isArray(data.project)||data.project.length>30||!Array.isArray(data.exams)||!data.exams.length||data.exams.length>10||data.exams.some(e=>!Array.isArray(e)||!e.length||e.length>40)) throw new Error('Проверьте структуру интерактивного урока.');
+  if(!data||!string(data.title)||!string(data.theory,7_500_000)||!string(data.guided,100_000)||!string(data.projectIntro,10_000)||!strings(data.rubric,20)||!Array.isArray(data.practice)||data.practice.length>60||!Array.isArray(data.project)||data.project.length>30||!Array.isArray(data.exams)||data.exams.length>10||data.exams.some(e=>!Array.isArray(e)||!e.length||e.length>40)) throw new Error('Проверьте структуру интерактивного урока.');
   const all=[...data.practice,...data.project,...data.exams.flat()];
   const invalid=all.findIndex(q=>!question(q)); if(invalid>=0)throw new Error('Проверьте тип, варианты и правильный ответ: '+(all[invalid]?.title||all[invalid]?.id||'вопрос '+(invalid+1))); if(new Set(all.map(q=>q.id)).size!==all.length)throw new Error('Повторяющиеся идентификаторы вопросов.');
   if(data.simulation!==undefined){const problem=simulationProblem(data.simulation);if(problem)throw new Error(problem);}
+  if(data.simulation===undefined&&(!data.practice.length||!data.exams.length))throw new Error('Без симулятора добавьте хотя бы одно задание практики и один вариант контрольной.');
   return data;
 }
 
 // Human-friendly validation of visible fields; the wire parser remains compatible.
 export function validateLectureFields(data:Lesson){
+  if(data.simulation===undefined&&(!data.practice.length||!data.exams.length))throw new Error('Без симулятора добавьте хотя бы одно задание практики и один вариант контрольной.');
   if(data.simulation!==undefined){const problem=simulationProblem(data.simulation);if(problem)throw new Error(problem);}
   if(!data.title.trim())throw new Error('Введите заголовок внутри лекции.');
   for(const [section,questions] of [['Практика',data.practice],['Проект',data.project],...data.exams.map((q,i)=>[`Контрольная ${i+1}`,q])] as [string,Question[]][]){

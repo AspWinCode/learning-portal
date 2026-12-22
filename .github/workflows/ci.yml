@@ -61,5 +61,6 @@ jobs:
         run: |
           node interactive-lecture-test.cjs
           node visual-interactive-editor-test.cjs
+            node simulation-only-editor-test.cjs
       - name: Frontend E2E suite (Chromium + FastAPI)
         run: npm run test:e2e

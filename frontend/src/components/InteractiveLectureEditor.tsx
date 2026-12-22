@@ -5,6 +5,7 @@ import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import createDOMPurify from 'dompurify';
+import AudioStudioSimulationEditor from './AudioStudioSimulationEditor';
 import { INTERACTIVE_MARKER, parseInteractiveLecture, type Lesson, type Question, type Answer } from '../utils/interactiveLectureFormat';
 
 // Keep authoring HTML inside the same strict, raster-only boundary as the player.
@@ -89,7 +90,7 @@ export default function InteractiveLectureEditor({source,onChange}:{source:strin
     <Tabs value={tab} onChange={(_,v)=>setTab(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{minWidth:0}}><Tab label="Теория"/><Tab label={`Практика (${lesson.practice.length})`}/><Tab label="Проект"/><Tab label="Контрольные"/></Tabs><Divider/>
     {tab===0&&<Stack spacing={3}><HtmlBlock key="theory" label="Теория" value={lesson.theory} onChange={v=>update({theory:v})}/><HtmlBlock key="guided" label="Разобранный пример" value={lesson.guided} onChange={v=>update({guided:v})}/></Stack>}
     {tab===1&&<Questions list={lesson.practice} min={1} onChange={v=>update({practice:v})}/>}
-    {tab===2&&<Stack spacing={2}><HtmlBlock key="projectIntro" label="Описание проекта и письменное объяснение" value={lesson.projectIntro} onChange={v=>update({projectIntro:v})}/><Alert severity="info">Поле письменного объяснения ученика создаётся платформой автоматически; критерии ниже служат чек-листом.</Alert><Questions list={lesson.project} max={30} onChange={v=>update({project:v})}/><TextList label="Критерий самопроверки" values={lesson.rubric} onChange={v=>update({rubric:v})}/></Stack>}
+    {tab===2&&<Stack spacing={2}><HtmlBlock key="projectIntro" label="Описание проекта и письменное объяснение" value={lesson.projectIntro} onChange={v=>update({projectIntro:v})}/><Alert severity="info">Поле письменного объяснения ученика создаётся платформой автоматически; критерии ниже служат чек-листом.</Alert><AudioStudioSimulationEditor value={lesson.simulation} onChange={v=>update({simulation:v})}/><Questions list={lesson.project} max={30} onChange={v=>update({project:v})}/><TextList label="Критерий самопроверки" values={lesson.rubric} onChange={v=>update({rubric:v})}/></Stack>}
     {tab===3&&<Stack spacing={2}><Alert severity="info">Варианты контрольной чередуются, без подсказок и раскрытия правильных ответов. Тема для повторения показывается после завершения.</Alert><Stack direction="row" flexWrap="wrap" gap={1}>{lesson.exams.map((_,i)=><Button key={i} variant={i===exam?'contained':'outlined'} onClick={()=>setExam(i)}>Вариант {i+1}</Button>)}<Button disabled={lesson.exams.length>=10} onClick={()=>{setExam(lesson.exams.length);update({exams:[...lesson.exams,[fresh()]]});}}>Добавить вариант</Button></Stack><Moves i={exam} n={lesson.exams.length} removeDisabled={lesson.exams.length<=1} onMove={j=>{update({exams:move(lesson.exams,exam,j)});setExam(j);}} onRemove={()=>{if(window.confirm('Удалить весь вариант контрольной?')){update({exams:remove(lesson.exams,exam)});setExam(Math.max(0,exam-1));}}}/><Questions key={exam} list={lesson.exams[exam]||[]} min={1} max={40} exam onChange={v=>update({exams:replace(lesson.exams,exam,v)})}/></Stack>}
     </>}
   </Stack>;

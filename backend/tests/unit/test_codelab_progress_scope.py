@@ -21,7 +21,7 @@ PAYLOAD = {
     "points_total": 999, "rank_name": "global",
     "recent_submissions": [
         {"id": 9, "course_id": 29, "task_title": "Своя посылка", "status": "done", "created_at": "2026-12-20T11:00:00Z"},
-        {"id": 10, "course_id": 30, "task_title": "Чужая посылка", "status": "done", "created_at": "2026-12-20T11:00:00Z"},
+        {"id": 10, "course_id": 30, "task_title": "Посылка прежнего курса", "status": "done", "created_at": "2026-12-20T11:00:00Z"},
         {"id": 11, "task_title": "Неопределённая посылка", "status": "done", "created_at": "2026-12-20T11:00:00Z"},
     ],
     "courses": [{
@@ -42,7 +42,7 @@ PAYLOAD = {
              "quiz_attempts": [{"id": 8, "created_at": "2026-12-20T11:00:00Z", "score": 50,
                                 "questions": [{"title": "Вопрос", "selected": ["Неверно"], "correct": ["Секретный ответ"], "is_correct": False}]}]},
         ],
-    }, {"course_id": 30, "course_title": "Чужая программа", "points": 974, "items": []}],
+    }, {"course_id": 30, "course_title": "Предыдущее направление", "points": 974, "items": [{"item_id": 3, "title": "Прежний тест", "type": "quiz", "attempts": 1, "quiz_attempts": [{"id": 80, "created_at": "2026-10-20T11:00:00Z", "score": 100, "questions": [{"title": "История", "selected": ["Ответ"], "correct": ["Ответ"], "is_correct": True}]}]}]}],
 }
 
 
@@ -120,10 +120,12 @@ def test_trainer_direct_progress_scope_and_detailed_fields(api):
     result = client.get("/codelab/students/1/progress")
     assert result.status_code == 200
     body = result.json()
-    assert [course["course_id"] for course in body["courses"]] == [29]
-    assert body["points_total"] == 25
-    assert body["rank_name"] is None
-    assert [row["id"] for row in body["recent_submissions"]] == [9]
+    assert [course["course_id"] for course in body["courses"]] == [29, 30]
+    assert body["points_total"] == 999
+    assert body["rank_name"] == "global"
+    assert [row["id"] for row in body["recent_submissions"]] == [9, 10, 11]
+    assert body["courses"][1]["items"][0]["quiz_attempts"][0]["score"] == 100
+    assert not body["scope_limited"]
     course = body["courses"][0]
     assert course["required_items_total"] == 2
     assert course["items"][0]["interactive_practice"]["questions"][0]["last_error_answer"] == "Неверно"
@@ -137,14 +139,35 @@ def test_trainer_direct_progress_scope_and_detailed_fields(api):
     assert client.get("/codelab/students/1/progress").status_code == 403
     assert client.get("/codelab/students/2/progress").status_code == 200
     assert calls[-1] == (2, True)
-    assert [c["course_id"] for c in client.get("/codelab/students/6/progress").json()["courses"]] == [30]
+    assert [c["course_id"] for c in client.get("/codelab/students/6/progress").json()["courses"]] == [29, 30]
     actor.id = 7
-    assert [c["course_id"] for c in client.get("/codelab/students/6/progress").json()["courses"]] == [29]
-    before = len(calls)
-    empty = client.get("/codelab/students/7/progress").json()
-    assert empty["scope_limited"] and empty["courses"] == []
-    assert len(calls) == before
+    assert [c["course_id"] for c in client.get("/codelab/students/6/progress").json()["courses"]] == [29, 30]
+    assert [c["course_id"] for c in client.get("/codelab/students/7/progress").json()["courses"]] == [29, 30]
+    assert calls[-1] == (7, True)
     assert client.get("/codelab/admin/courses/29/analytics").status_code == 403
+
+
+def test_transfer_revokes_old_trainer_and_preserves_every_course(api):
+    client, actor, calls, engine = api
+    assert client.get("/codelab/students/1/progress").status_code == 200
+    actor.id = 8
+    assert client.get("/codelab/students/1/progress").status_code == 403
+    with engine.begin() as conn:
+        conn.execute(GroupStudent.__table__.update().where(GroupStudent.student_id == 1, GroupStudent.group_id == 10).values(left_at=datetime(2026, 12, 22)))
+        conn.execute(GroupStudent.__table__.insert(), {"group_id": 11, "student_id": 1, "left_at": None})
+    actor.id = 7
+    assert client.get("/codelab/students/1/progress").status_code == 403
+    assert client.get("/student-portal/admin/students/1").status_code == 403
+    with Session(engine) as db:
+        assert 1 not in codelab._trainer_student_ids(db, 7)
+        assert 1 not in codelab._trainer_student_context(db, 7)
+        assert codelab._trainer_student_ids(db, 8) == {1, 2, 6}
+    actor.id = 8
+    body = client.get("/codelab/students/1/progress").json()
+    assert [c["course_id"] for c in body["courses"]] == [29, 30]
+    assert body["courses"][1]["items"][0]["quiz_attempts"][0]["score"] == 100
+    assert client.get("/codelab/students/7/progress").status_code == 403
+    assert calls == [(1, True), (1, True)]
 
 
 def test_parent_own_child_summary_no_sensitive_fields_even_if_upstream_returns_details(api):

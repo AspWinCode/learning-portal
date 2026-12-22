@@ -19,7 +19,6 @@ from app.models import (
     Group,
     GroupStudent,
     GroupStatus,
-    GroupProgram,
     Student,
     StudentCourseProgress,
     StudentStatus,
@@ -87,7 +86,8 @@ def _trainer_student_ids(db: Session, trainer_id: int) -> set[int]:
         row[0]
         for row in db.query(GroupStudent.student_id)
         .join(Group, Group.id == GroupStudent.group_id)
-        .filter(Group.trainer_id == trainer_id, GroupStudent.left_at.is_(None))
+        .join(Student, Student.id == GroupStudent.student_id)
+        .filter(Group.trainer_id == trainer_id, GroupStudent.left_at.is_(None), Group.status == GroupStatus.ACTIVE, Student.status == StudentStatus.ACTIVE)
     }
 
 
@@ -96,7 +96,8 @@ def _trainer_student_context(db: Session, trainer_id: int) -> dict[int, dict]:
     rows = (
         db.query(GroupStudent.student_id, Group.id, Group.name)
         .join(Group, Group.id == GroupStudent.group_id)
-        .filter(Group.trainer_id == trainer_id, GroupStudent.left_at.is_(None))
+        .join(Student, Student.id == GroupStudent.student_id)
+        .filter(Group.trainer_id == trainer_id, GroupStudent.left_at.is_(None), Group.status == GroupStatus.ACTIVE, Student.status == StudentStatus.ACTIVE)
         .order_by(GroupStudent.student_id, Group.id)
         .all()
     )
@@ -105,34 +106,6 @@ def _trainer_student_context(db: Session, trainer_id: int) -> dict[int, dict]:
         for student_id, group_id, group_name in rows
     }
 
-
-def _trainer_codelab_course_ids(db: Session, trainer_id: int, student_id: int) -> set[int]:
-    """Explicit assignment through *active* groups/programs, never title inference."""
-    rows = (
-        db.query(CourseCatalogItem.code)
-        .join(GroupProgram, GroupProgram.program_id == CourseCatalogItem.program_id)
-        .join(Program, Program.id == GroupProgram.program_id)
-        .join(Group, Group.id == GroupProgram.group_id)
-        .join(GroupStudent, GroupStudent.group_id == Group.id)
-        .join(Student, Student.id == GroupStudent.student_id)
-        .filter(
-            GroupStudent.student_id == student_id,
-            Student.status == StudentStatus.ACTIVE,
-            GroupStudent.left_at.is_(None),
-            Group.trainer_id == trainer_id,
-            Group.status == GroupStatus.ACTIVE,
-            Program.status == ProgramStatus.ACTIVE,
-            CourseCatalogItem.is_active.is_(True),
-            CourseCatalogItem.code.like("codelab-%"),
-        )
-        .all()
-    )
-    result = set()
-    for (code,) in rows:
-        suffix = code.removeprefix("codelab-")
-        if suffix.isascii() and suffix.isdigit() and int(suffix) > 0 and code == codelab_course_code(int(suffix)):
-            result.add(int(suffix))
-    return result
 
 @router.get("/students/{student_id}/progress", response_model=CodelabStudentProgress)
 async def get_student_progress(
@@ -153,7 +126,6 @@ async def get_student_progress(
         ).first() is not None
     if not is_staff and not is_own_child:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions")
-    trainer_scope = None
     if is_staff and role == UserRole.TRAINER:
         assigned = (
             db.query(GroupStudent.student_id)
@@ -170,9 +142,6 @@ async def get_student_progress(
         )
         if assigned is None:
             raise HTTPException(status_code=403, detail="Доступно только для учеников вашей активной группы")
-        trainer_scope = _trainer_codelab_course_ids(db, current_user.id, student_id)
-        if not trainer_scope:
-            return CodelabStudentProgress(started=True, scope_limited=True, scope_notice="К программам вашей активной группы не привязано ни одного активного курса Codelab.")
 
     student = db.query(Student).filter(Student.id == student_id).first()
     if not student:
@@ -183,22 +152,15 @@ async def get_student_progress(
         raise HTTPException(status_code=502, detail=f"Codelab недоступен: {e}")
 
     if not overview:
-        return CodelabStudentProgress(started=False, scope_limited=trainer_scope is not None)
+        return CodelabStudentProgress(started=False)
     result = CodelabStudentProgress(started=True, **overview)
     if not is_staff:
         for course in result.courses:
             for item in course.items:
                 item.quiz_attempts = []
                 item.interactive_practice = None
-    if trainer_scope is not None:
-        result.courses = [course for course in result.courses if course.course_id in trainer_scope]
-        result.points_total = sum(course.points for course in result.courses)
-        result.checklist_steps_total = sum(course.checklist_steps_total for course in result.courses)
-        result.checklist_steps_done = sum(course.checklist_steps_done for course in result.courses)
-        result.rank_name = None  # global rank includes unrelated courses
-        result.recent_submissions = [row for row in result.recent_submissions if row.course_id in trainer_scope]
-        result.scope_limited = True
-        result.scope_notice = "Показаны только курсы, привязанные к программам вашей активной группы."
+    if is_staff and role == UserRole.TRAINER:
+        result.scope_notice = "Показан весь доступный прогресс ученика, включая предыдущие направления. Доступ определяется текущим составом ваших активных групп."
     return result
 
 
@@ -221,7 +183,8 @@ def _trainers_for_student(db: Session, student_id: int) -> list:
         row[0]
         for row in db.query(Group.trainer_id)
         .join(GroupStudent, GroupStudent.group_id == Group.id)
-        .filter(GroupStudent.student_id == student_id, GroupStudent.left_at.is_(None))
+        .join(Student, Student.id == GroupStudent.student_id)
+        .filter(GroupStudent.student_id == student_id, GroupStudent.left_at.is_(None), Group.status == GroupStatus.ACTIVE, Student.status == StudentStatus.ACTIVE)
         .distinct()
         .all()
     }

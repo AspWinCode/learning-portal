@@ -119,6 +119,7 @@ def test_trainer_direct_progress_scope_and_detailed_fields(api):
     client, actor, calls, _engine = api
     result = client.get("/codelab/students/1/progress")
     assert result.status_code == 200
+    assert "no-store" in result.headers["cache-control"]
     body = result.json()
     assert [course["course_id"] for course in body["courses"]] == [29, 30]
     assert body["points_total"] == 999
@@ -156,7 +157,9 @@ def test_transfer_revokes_old_trainer_and_preserves_every_course(api):
         conn.execute(GroupStudent.__table__.update().where(GroupStudent.student_id == 1, GroupStudent.group_id == 10).values(left_at=datetime(2026, 12, 22)))
         conn.execute(GroupStudent.__table__.insert(), {"group_id": 11, "student_id": 1, "left_at": None})
     actor.id = 7
-    assert client.get("/codelab/students/1/progress").status_code == 403
+    denied = client.get("/codelab/students/1/progress")
+    assert denied.status_code == 403
+    assert "no-store" in denied.headers["cache-control"]
     assert client.get("/student-portal/admin/students/1").status_code == 403
     with Session(engine) as db:
         assert 1 not in codelab._trainer_student_ids(db, 7)

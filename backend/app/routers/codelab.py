@@ -110,11 +110,14 @@ def _trainer_student_context(db: Session, trainer_id: int) -> dict[int, dict]:
 @router.get("/students/{student_id}/progress", response_model=CodelabStudentProgress)
 async def get_student_progress(
     student_id: int,
+    response: Response,
     db: Session = Depends(get_db),
     current_user: User = Depends(auth.get_current_active_user),
 ):
     """Прогресс ученика на Codelab. Доступно служебным ролям с codelab.access
     (тренер/методист), а также родителю — только для своих активных детей."""
+    no_cache = {"Cache-Control": "no-store, private"}
+    response.headers.update(no_cache)
     role = auth.resolve_effective_role(current_user)
     is_staff = role in (UserRole.OWNER, UserRole.ADMIN, UserRole.METHODIST, UserRole.TRAINER) and auth.has_permission(current_user, "codelab.access")
     is_own_child = False
@@ -125,7 +128,7 @@ async def get_student_progress(
             Student.status == StudentStatus.ACTIVE,
         ).first() is not None
     if not is_staff and not is_own_child:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions", headers=no_cache)
     if is_staff and role == UserRole.TRAINER:
         assigned = (
             db.query(GroupStudent.student_id)
@@ -141,15 +144,15 @@ async def get_student_progress(
             .first()
         )
         if assigned is None:
-            raise HTTPException(status_code=403, detail="Доступно только для учеников вашей активной группы")
+            raise HTTPException(status_code=403, detail="Доступно только для учеников вашей активной группы", headers=no_cache)
 
     student = db.query(Student).filter(Student.id == student_id).first()
     if not student:
-        raise HTTPException(status_code=404, detail="Ученик не найден")
+        raise HTTPException(status_code=404, detail="Ученик не найден", headers=no_cache)
     try:
         overview = await fetch_student_codelab_progress(student_id, detail=is_staff)
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Codelab недоступен: {e}")
+        raise HTTPException(status_code=502, detail=f"Codelab недоступен: {e}", headers=no_cache)
 
     if not overview:
         return CodelabStudentProgress(started=False)

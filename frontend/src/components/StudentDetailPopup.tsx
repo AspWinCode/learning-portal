@@ -203,7 +203,7 @@ const StudentDetailPopup: React.FC<StudentDetailPopupProps> = ({ open, onClose, 
     setCodelabDetailError(null);
     setCodelabDetailLoading(false);
     return () => { codelabRequest.current += 1; };
-  }, [open, studentId, user?.id]);
+  }, [open, studentId, user?.id, tab]);
   const [portalView, setPortalView] = useState<StudentPortalAdminView | null>(null);
   const [catalog, setCatalog] = useState<CourseCatalogItemOut[]>([]);
   const [portalLoading, setPortalLoading] = useState(false);
@@ -515,27 +515,43 @@ const StudentDetailPopup: React.FC<StudentDetailPopupProps> = ({ open, onClose, 
     }
   };
 
-  const handleToggleCodelabDetail = async () => {
-    if (codelabDetailOpen) {
-      setCodelabDetailOpen(false);
-      codelabRequest.current += 1;
-      setCodelabDetailLoading(false);
-      return;
-    }
-    setCodelabDetailOpen(true);
-    if (!studentId || codelabDetail) return;
-    const request = ++codelabRequest.current;
-    setCodelabDetailLoading(true);
+  const handleToggleCodelabDetail = () => {
+    codelabRequest.current += 1;
+    setCodelabDetail(null);
     setCodelabDetailError(null);
-    try {
-      const detail = await getStudentCodelabProgress(studentId);
-      if (request === codelabRequest.current) setCodelabDetail(detail);
-    } catch (err: any) {
-      if (request === codelabRequest.current) setCodelabDetailError(err.response?.data?.detail || err.message || 'Не удалось загрузить прогресс из Codelab');
-    } finally {
-      if (request === codelabRequest.current) setCodelabDetailLoading(false);
-    }
+    setCodelabDetailLoading(!codelabDetailOpen);
+    setCodelabDetailOpen(!codelabDetailOpen);
   };
+  useEffect(() => {
+    if (!open || tab !== 'cabinet' || !codelabDetailOpen || !studentId || !canViewCodelabDetail) return;
+    const refresh = async () => {
+      const request = ++codelabRequest.current;
+      setCodelabDetail(null);
+      setCodelabDetailLoading(true);
+      setCodelabDetailError(null);
+      try {
+        const detail = await getStudentCodelabProgress(studentId);
+        if (request === codelabRequest.current) setCodelabDetail(detail);
+      } catch (err: any) {
+        if (request === codelabRequest.current) setCodelabDetailError(err.response?.data?.detail || err.message || 'Не удалось загрузить прогресс из Codelab');
+      } finally {
+        if (request === codelabRequest.current) setCodelabDetailLoading(false);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void refresh();
+      else {
+        codelabRequest.current += 1;
+        setCodelabDetail(null);
+      }
+    };
+    void refresh();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      codelabRequest.current += 1;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [open, tab, codelabDetailOpen, studentId, user?.id, canViewCodelabDetail]);
   const handleCreateAccount = async () => {
     if (!studentId || !newAccountName.trim()) return;
     setAccountsLoading(true);

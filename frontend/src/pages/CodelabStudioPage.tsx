@@ -16,6 +16,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from '@dnd-kit/utilities';
 import Layout from '../components/Layout';
 import NotesEditor from '../components/NotesEditor';
+import { INTERACTIVE_MARKER, isInteractiveLecture, parseInteractiveLecture } from '../utils/interactiveLectureFormat';
 import { useAuth } from '../contexts/AuthContext';
 import { getEffectiveRole, hasPermission } from '../utils/permissions';
 import {
@@ -347,6 +348,8 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
   const [nodeDialog, setNodeDialog] = useState<NodeDialogState | null>(null);
   const [nodeTitle, setNodeTitle] = useState('');
   const [nodeContent, setNodeContent] = useState('');
+  const [interactiveImportError, setInteractiveImportError] = useState('');
+  const [interactiveSourceMode, setInteractiveSourceMode] = useState(false);
   const [ogeAnswer, setOgeAnswer] = useState('');
   const [ogeChecker, setOgeChecker] = useState('number');
   const [ogeAcceptedAnswers, setOgeAcceptedAnswers] = useState('');
@@ -518,6 +521,8 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
     setNodeDialog({ parentId, type });
     setNodeTitle('');
     setNodeContent('');
+    setInteractiveSourceMode(false);
+    setInteractiveImportError('');
     setOgeAnswer('');
     setOgeChecker('number'); setOgeAcceptedAnswers(''); setOgeTolerance(''); setOgeCaseSensitive(false);
     setOgeIgnoreSpaces(true); setOgeExplanation(''); setOgeMaxAttempts(''); setOgeAllowRetryAfterSuccess(true);
@@ -539,6 +544,8 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
     setNodeDialog({ parentId: item.parent_id, type: item.type, editing: item });
     setNodeTitle(item.title);
     setNodeContent(item.content || '');
+    setInteractiveSourceMode(isInteractiveLecture(item.content));
+    setInteractiveImportError('');
     setOgeAnswer(item.oge_answer?.answer || '');
     setOgeChecker(item.oge_answer?.checker || 'number');
     setOgeAcceptedAnswers((item.oge_answer?.accepted_answers || []).join('\n'));
@@ -581,6 +588,7 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
     setItemDetailLoading(true);
     api.getItem(item.id).then((full) => {
       setNodeContent(full.content || '');
+      setInteractiveSourceMode(isInteractiveLecture(full.content));
       setOgeAnswer(full.oge_answer?.answer || '');
       setOgeChecker(full.oge_answer?.checker || 'number');
       setOgeAcceptedAnswers((full.oge_answer?.accepted_answers || []).join('\n'));
@@ -709,6 +717,10 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
   };
 
   const saveNode = async () => {
+    if (nodeDialog?.type === 'theory' && (interactiveSourceMode || isInteractiveLecture(nodeContent))) {
+      try { parseInteractiveLecture(nodeContent); } catch (error) { setInteractiveImportError(error instanceof Error ? error.message : 'Неверный интерактивный формат'); return; }
+    }
+    setInteractiveImportError('');
     if (!selected || !nodeDialog) return;
     try {
       if (nodeDialog.type === 'task') {
@@ -1207,7 +1219,38 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
         </DialogTitle>
         <DialogContent>
           <TextField autoFocus fullWidth label="Заголовок" value={nodeTitle} onChange={(e) => setNodeTitle(e.target.value)} sx={{ mt: 1, mb: 2 }} />
-          {(nodeDialog?.type === 'theory' || nodeDialog?.type === 'project') && (
+          {nodeDialog?.type === 'theory' && (
+            <Stack spacing={1} sx={{ mb: 2 }}>
+              <Typography variant="caption" color="text.secondary">Интерактивный материал: загрузите файл .clesson с поддерживаемыми заданиями и встроенными растровыми иллюстрациями. Произвольный JavaScript не выполняется.</Typography>
+              <Stack direction="row" flexWrap="wrap" spacing={1}>
+                <Button component="label" variant="outlined" disabled={itemDetailLoading}>Импорт .clesson
+                  <input hidden type="file" accept=".clesson,.txt,application/json,text/plain" onChange={async e => {
+                    const file=e.target.files?.[0]; e.target.value=''; if(!file)return;
+                    try{
+                      if(file.size>8_000_000)throw new Error('Файл больше 8 МБ');
+                      const source=await file.text();parseInteractiveLecture(source);
+                      if(nodeContent.trim() && !window.confirm('Заменить текущий материал подготовленным интерактивным уроком?'))return;
+                      setNodeContent(source);setInteractiveSourceMode(true);setInteractiveImportError('');
+                    }catch(error){setInteractiveImportError(error instanceof Error?error.message:'Не удалось прочитать файл');}
+                  }}/>
+                </Button>
+                {!interactiveSourceMode && !isInteractiveLecture(nodeContent) && <Button variant="outlined" disabled={itemDetailLoading} onClick={()=>{
+                  if(nodeContent.trim()&&!window.confirm('Заменить текущий текст исходным форматом интерактивного урока?'))return;
+                  setNodeContent(INTERACTIVE_MARKER+'\n');setInteractiveSourceMode(true);setInteractiveImportError('');
+                }}>Вставить исходный формат</Button>}
+                {(interactiveSourceMode || isInteractiveLecture(nodeContent)) && <Button onClick={()=>{
+                  const objectUrl=URL.createObjectURL(new Blob([nodeContent],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=objectUrl;a.download='interactive-lesson.clesson';a.click();setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
+                }}>Скачать исходник</Button>}
+              </Stack>
+              {!!interactiveImportError&&<Alert severity="error">{interactiveImportError}</Alert>}
+              {(interactiveSourceMode || isInteractiveLecture(nodeContent))&&<>
+                <Alert severity="info">Редактор исходного формата. После сохранения откройте «Предпросмотр как ученик» в черновике курса. Ответы предпросмотра не сохраняются.</Alert>
+                <Button color="warning" onClick={()=>{if(window.confirm('Заменить интерактивный исходник обычным пустым материалом?')){setInteractiveSourceMode(false);setNodeContent('');setInteractiveImportError('');}}}>Перейти к обычному материалу</Button>
+                <TextField multiline fullWidth minRows={6} maxRows={12} label="Интерактивный исходник" value={nodeContent} onChange={e=>{setNodeContent(e.target.value);setInteractiveImportError('');}}/>
+              </>}
+            </Stack>
+          )}
+          {(nodeDialog?.type === 'project' || (nodeDialog?.type === 'theory' && !interactiveSourceMode && !isInteractiveLecture(nodeContent))) && (
             <NotesEditor
               value={nodeContent}
               onChange={setNodeContent}

@@ -26,6 +26,9 @@ import {
   Typography,
 } from '@mui/material';
 import { ArrowBack, CheckCircle, Refresh, School } from '@mui/icons-material';
+import CodelabProgressDialog, { type ProgressStudent } from '../components/CodelabProgressDialog';
+import { useAuth } from '../contexts/AuthContext';
+import { hasPermission } from '../utils/permissions';
 import { trainerCockpitApi, trainerLessonsApi } from '../services/api';
 import type { TrainerLessonSlot } from '../types';
 import { extractApiError } from '../utils/extractApiError';
@@ -34,6 +37,9 @@ type AttendanceDraft = Record<number, boolean>;
 
 const MobileTrainerCockpitPage: React.FC = () => {
   const navigate = useNavigate();
+  const { user }=useAuth();
+  const canViewCodelab=hasPermission(user,'codelab.access');
+  const [progressStudent,setProgressStudent]=useState<ProgressStudent|null>(null);
   const queryClient = useQueryClient();
   const today = useMemo(() => format(startOfDay(new Date()), 'yyyy-MM-dd'), []);
   const upcomingDates = useMemo(
@@ -222,6 +228,7 @@ const MobileTrainerCockpitPage: React.FC = () => {
                               sx={{ mt: 0.75, borderRadius: 1, height: 4 }}
                             />
                           </Box>
+                          {canViewCodelab&&<Button size="small" onClick={()=>setProgressStudent({id:item.student_id,full_name:item.student_name})}>Codelab</Button>}
                           <Typography variant="body2" fontWeight={900} sx={{ flexShrink: 0 }}>
                             {item.progress_percent}%
                           </Typography>
@@ -278,6 +285,7 @@ const MobileTrainerCockpitPage: React.FC = () => {
         </Stack>
       </Container>
 
+      {canViewCodelab&&<CodelabProgressDialog student={progressStudent} onClose={()=>setProgressStudent(null)}/>}
       {/* Диалог посещаемости */}
       <Dialog
         open={Boolean(attendanceSlot)}

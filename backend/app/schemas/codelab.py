@@ -1,8 +1,79 @@
 from typing import List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # ─── Прогресс ученика на Codelab (методист/тренер/родитель) ────────────────────
+
+
+class CodelabQuizQuestionProgress(BaseModel):
+    title: str
+    selected: list[str] = Field(default_factory=list)
+    correct: list[str] = Field(default_factory=list)
+    is_correct: bool
+
+
+class CodelabQuizAttemptProgress(BaseModel):
+    id: int
+    created_at: str
+    score: Optional[float] = None
+    questions: list[CodelabQuizQuestionProgress] = Field(default_factory=list)
+
+
+class CodelabInteractiveQuestionProgress(BaseModel):
+    id: str
+    title: str
+    answer: Optional[str] = None
+    last_checked_answer: Optional[str] = None
+    last_error_answer: Optional[str] = None
+    attempts: int = 0
+    hints_used: int = 0
+    is_correct: Optional[bool] = None
+
+
+class CodelabInteractiveStageProgress(BaseModel):
+    label: str
+    completed: bool
+    attempts: int = 0
+    answer: Optional[str] = None
+    last_error_answer: Optional[str] = None
+
+
+class CodelabInteractiveProgress(BaseModel):
+    updated_at: Optional[str] = None
+    revision: Optional[str] = None
+    practice_total: int = 0
+    practice_passed: int = 0
+    project_total: int = 0
+    project_passed: int = 0
+    stage_total: int = 0
+    stages_completed: int = 0
+    stages: list[CodelabInteractiveStageProgress] = Field(default_factory=list)
+    questions: list[CodelabInteractiveQuestionProgress] = Field(default_factory=list)
+    explanation: Optional[str] = None
+    rubric_selected: list[str] = Field(default_factory=list)
+    exam_score: Optional[float] = None
+    exam_total: int = 0
+    official: bool = False
+
+
+class CodelabItemProgress(BaseModel):
+    item_id: int
+    title: str
+    type: str
+    completed: bool = False
+    completed_at: Optional[str] = None
+    parent_title: Optional[str] = None
+    required: Optional[bool] = None
+    attempts: int = 0
+    step_checks: list[bool] = Field(default_factory=list)
+    step_total: int = 0
+    last_verdict: Optional[str] = None
+    last_score: Optional[float] = None
+    best_score: Optional[float] = None
+    quiz_attempts: list[CodelabQuizAttemptProgress] = Field(default_factory=list)
+    quiz_attempts_truncated: bool = False
+    is_interactive_lecture: bool = False
+    interactive_practice: Optional[CodelabInteractiveProgress] = None
 
 
 class CodelabCourseProgress(BaseModel):
@@ -13,12 +84,22 @@ class CodelabCourseProgress(BaseModel):
     points: int = 0
     checklist_steps_total: int = 0
     checklist_steps_done: int = 0
-    items: List[dict] = []
-
+    required_items_total: Optional[int] = None
+    required_items_completed: Optional[int] = None
+    graded_items_total: Optional[int] = None
+    graded_items_completed: Optional[int] = None
+    theory_total: Optional[int] = None
+    theory_completed: Optional[int] = None
+    native_quiz_total: Optional[int] = None
+    native_quiz_attempted: Optional[int] = None
+    topics_total: Optional[int] = None
+    topics_completed: Optional[int] = None
+    items: list[CodelabItemProgress] = Field(default_factory=list)
 
 class CodelabSubmission(BaseModel):
     id: int
     task_title: str
+    course_id: Optional[int] = None
     # Статусы Judge согласно ТЗ (JDG-004): Accepted, Wrong Answer,
     # Time Limit Exceeded, Memory Limit Exceeded, Runtime Error,
     # Compilation Error, Presentation Error, Security Violation, Internal Error.
@@ -29,6 +110,8 @@ class CodelabSubmission(BaseModel):
 
 class CodelabStudentProgress(BaseModel):
     started: bool = True
+    scope_limited: bool = False
+    scope_notice: Optional[str] = None
     points_total: int = 0
     rank_name: Optional[str] = None
     courses: List[CodelabCourseProgress] = []

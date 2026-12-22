@@ -19,7 +19,7 @@ from app.services.kodex_sso import SSO_KODEX_SHARED_SECRET
 CODELAB_EXTERNAL_BASE = os.getenv("CODELAB_BASE_URL", "https://codelab.tirskix.space")
 
 
-async def fetch_student_codelab_progress(student_id: int) -> Optional[dict]:
+async def fetch_student_codelab_progress(student_id: int, *, detail: bool = False) -> Optional[dict]:
     """Тянет прогресс ученика на Codelab (решённые задачи, баллы, последние
     посылки) из служебного эндпоинта площадки. Возвращает None, если аккаунт
     там ещё не создан (создаётся при первом SSO-переходе)."""
@@ -27,16 +27,23 @@ async def fetch_student_codelab_progress(student_id: int) -> Optional[dict]:
         raise RuntimeError("SSO_KODEX_SHARED_SECRET не настроен")
 
     external_ref = f"lp-student-{student_id}"
+    message = external_ref + (":training-detail" if detail else ":training-summary")
     signature = hmac.new(
-        SSO_KODEX_SHARED_SECRET.encode(), external_ref.encode(), hashlib.sha256
+        SSO_KODEX_SHARED_SECRET.encode(), message.encode(), hashlib.sha256
     ).hexdigest()
-
+    endpoint = f"{CODELAB_EXTERNAL_BASE}/api/internal/lms-progress/{external_ref}"
     async with httpx.AsyncClient(timeout=15) as client:
         response = await client.get(
-            f"{CODELAB_EXTERNAL_BASE}/api/internal/lms-progress/{external_ref}",
-            headers={"X-LP-Signature": signature},
+            endpoint, headers={"X-LP-Signature": signature},
+            params={"detail" if detail else "summary_v2": "true"},
         )
-
+        if response.status_code == 401:
+            # Older Codelab understands only the original signature. Fall back
+            # to legacy summary, never to an unsigned/new-detail request.
+            legacy_signature = hmac.new(
+                SSO_KODEX_SHARED_SECRET.encode(), external_ref.encode(), hashlib.sha256
+            ).hexdigest()
+            response = await client.get(endpoint, headers={"X-LP-Signature": legacy_signature})
     if response.status_code == 404:
         return None
     response.raise_for_status()

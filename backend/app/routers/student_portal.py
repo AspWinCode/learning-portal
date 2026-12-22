@@ -28,6 +28,7 @@ from app.models import (
     LessonCancellation,
     Module,
     Student,
+    StudentStatus,
     StudentCard,
     StudentCourseAccess,
     StudentCourseAccessStatus,
@@ -147,8 +148,11 @@ def _ensure_trainer_owns_student(db: Session, current_user: User, student_id: in
     is_own_student = (
         db.query(GroupStudent.id)
         .join(Group, Group.id == GroupStudent.group_id)
+        .join(Student, Student.id == GroupStudent.student_id)
         .filter(
             Group.trainer_id == current_user.id,
+            Group.status == GroupStatus.ACTIVE,
+            Student.status == StudentStatus.ACTIVE,
             GroupStudent.student_id == student_id,
             GroupStudent.left_at.is_(None),
         )

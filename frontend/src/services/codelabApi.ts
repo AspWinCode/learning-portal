@@ -3,6 +3,25 @@ import type { AuthoringSummary } from './kodexApi';
 
 // ─── Прогресс ученика на Codelab (методист/тренер/родитель) ────────────────────
 
+export interface CodelabQuizAttempt {
+  id: number; created_at: string; score: number | null;
+  questions: Array<{ title: string; selected: string[]; correct: string[]; is_correct: boolean }>;
+}
+export interface CodelabInteractiveProgress {
+  updated_at?: string | null; revision?: string | null;
+  practice_total: number; practice_passed: number; project_total: number; project_passed: number;
+  stage_total: number; stages_completed: number;
+  stages?: Array<{ label: string; completed: boolean; attempts: number; answer?: string | null; last_error_answer?: string | null }>;
+  questions: Array<{ id: string; title: string; answer?: string | null; last_checked_answer?: string | null; last_error_answer?: string | null; attempts: number; hints_used: number; is_correct?: boolean | null }>;
+  explanation?: string | null; rubric_selected: string[]; exam_score?: number | null; exam_total?: number; official?: false;
+}
+export interface CodelabItemProgress {
+  item_id: number; title: string; type: string; completed: boolean; completed_at?: string | null;
+  parent_title?: string | null; required?: boolean | null; attempts: number; step_checks: boolean[];
+  step_total: number; last_verdict: string | null; last_score: number | null; best_score?: number | null;
+  quiz_attempts?: CodelabQuizAttempt[]; quiz_attempts_truncated?: boolean;
+  is_interactive_lecture?: boolean; interactive_practice?: CodelabInteractiveProgress | null;
+}
 export interface CodelabCourseProgress {
   course_id: number;
   course_title: string;
@@ -11,22 +30,17 @@ export interface CodelabCourseProgress {
   points: number;
   checklist_steps_total: number;
   checklist_steps_done: number;
-  items?: Array<{
-    item_id: number;
-    title: string;
-    type: string;
-    completed: boolean;
-    attempts: number;
-    step_checks: boolean[];
-    step_total: number;
-    last_verdict: string | null;
-    last_score: number | null;
-  }>;
+  required_items_total?: number | null; required_items_completed?: number | null;
+  graded_items_total?: number | null; graded_items_completed?: number | null;
+  theory_total?: number | null; theory_completed?: number | null;
+  native_quiz_total?: number | null; native_quiz_attempted?: number | null;
+  topics_total?: number | null; topics_completed?: number | null;
+  items?: CodelabItemProgress[];
 }
-
 export interface CodelabSubmission {
   id: number;
   task_title: string;
+  course_id?: number | null;
   verdict: string | null;
   status: string;
   created_at: string;
@@ -34,6 +48,7 @@ export interface CodelabSubmission {
 
 export interface CodelabStudentProgress {
   started: boolean;
+  scope_limited?: boolean; scope_notice?: string | null;
   points_total: number;
   rank_name: string | null;
   courses: CodelabCourseProgress[];

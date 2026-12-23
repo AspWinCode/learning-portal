@@ -2,8 +2,9 @@ export const INTERACTIVE_MARKER = '<!-- codelab-interactive:v1 -->';
 export const isInteractiveLecture = (content?: string | null) => !!content?.startsWith(INTERACTIVE_MARKER);
 export type Answer = number | string | (number | null)[] | null;
 export type Question = { id: string; title: string; type: 'multi' | 'single' | 'digits' | 'match'; options?: string[]; prompts?: string[]; optionsByRow?: string[][]; answer: Answer; hints?: string[]; explain?: string; topic?: string };
-export type Lesson = { title: string; theory: string; guided: string; projectIntro: string; practice: Question[]; project: Question[]; exams: Question[][]; rubric: string[]; simulation?: AudioStudioSimulation };
+export type Lesson = { title: string; theory: string; guided: string; projectIntro: string; practice: Question[]; project: Question[]; exams: Question[][]; rubric: string[]; simulation?: AudioStudioSimulation | FilesWorkshopSimulation };
 
+export type FilesWorkshopSimulation = {kind:'files-workshop-v1'; title:string; goal:string};
 export type AudioStudioSimulation = {
   kind: 'audio-studio-v1'; title: string; goal: string;
   devices: { id: string; label: string; description: string; required: boolean }[];
@@ -16,6 +17,12 @@ const exactKeys = (value: unknown, keys: string[]) => !!value && typeof value===
 const uniqueIds = (values: { id: string }[]) => new Set(values.map(v=>v.id)).size===values.length;
 export function simulationProblem(value: unknown): string {
   if(!value || typeof value!=='object' || Array.isArray(value))return 'Симулятор: выберите поддерживаемый шаблон.';
+  if((value as FilesWorkshopSimulation).kind==='files-workshop-v1'){
+    const s=value as FilesWorkshopSimulation;
+    if(!exactKeys(s,['kind','title','goal']))return 'Симулятор: присутствуют неизвестные или отсутствующие поля.';
+    if(!simulationText(s.title)||!simulationText(s.goal,1000))return 'Симулятор: заполните название (до 400 символов) и цель (до 1000).';
+    return '';
+  }
   const s=value as AudioStudioSimulation;
   if(!exactKeys(s,['kind','title','goal','devices','blocks','duration','pauseStart','pauseEnd']))return 'Симулятор: присутствуют неизвестные или отсутствующие поля.';
   if(s.kind!=='audio-studio-v1')return 'Симулятор: неизвестный тип шаблона.';

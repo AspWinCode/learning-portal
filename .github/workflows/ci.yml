@@ -60,6 +60,7 @@ jobs:
       - name: Interactive lecture editor regression (Chromium)
         run: |
           node interactive-lecture-test.cjs
+          node visual-html-lecture-test.cjs
           node visual-interactive-editor-test.cjs
           node simulation-only-editor-test.cjs
           SIMULATION_ONLY_LESSON=files-workshop-test.clesson node simulation-only-editor-test.cjs

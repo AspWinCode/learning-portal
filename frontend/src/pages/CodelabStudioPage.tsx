@@ -336,6 +336,7 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
   const [draftStatus, setDraftStatus] = useState<{ has_unpublished_changes: boolean } | null>(null);
   const [validation, setValidation] = useState<CodelabCourseValidation | null>(null);
   const [reorderBusy, setReorderBusy] = useState(false);
+  const [archiveRequiredBusy, setArchiveRequiredBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -876,6 +877,21 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
     }
   };
 
+  const makeArchivedOptional = async (itemId: number) => {
+    const item = findNode(tree, itemId);
+    if (!selected || !canManage || archiveRequiredBusy || loading || !item?.is_archived || !item.is_required) return;
+    setArchiveRequiredBusy(true);
+    try {
+      await api.updateItem(itemId, { is_required: false }, false);
+      onToast({ msg: 'Обязательность снята. Материал остаётся в архиве.' });
+      await selectCourse(selected);
+    } catch (e: any) {
+      onToast({ msg: errMsg(e), err: true });
+    } finally {
+      setArchiveRequiredBusy(false);
+    }
+  };
+
   const confirmDelete = async () => {
     if (!deleteTarget) return;
     try {
@@ -1092,7 +1108,19 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
               <Alert severity="warning" sx={{ mb: 2 }}>
                 <Typography variant="subtitle2" sx={{ mb: 0.5 }}>Публикация заблокирована — исправьте ошибки:</Typography>
                 <Stack component="ul" spacing={0.25} sx={{ m: 0, pl: 2.5 }}>
-                  {validation.errors.map((issue) => <li key={`${issue.code}-${issue.item_id}-${issue.message}`}><Typography variant="body2">{issue.message}</Typography></li>)}
+                  {validation.errors.map((issue) => {
+                    const item = issue.item_id == null ? undefined : findNode(tree, issue.item_id);
+                    const canResolve = canManage && issue.code === 'ARCHIVED_REQUIRED_ITEM' && item?.is_archived && item.is_required;
+                    return (
+                      <li key={`${issue.code}-${issue.item_id}-${issue.message}`}>
+                        <Typography variant="body2">{issue.message}</Typography>
+                        {canResolve && <Button size="small" variant="outlined" color="warning" sx={{ mt: 0.5, mb: 0.5 }}
+                          disabled={archiveRequiredBusy || loading} onClick={() => makeArchivedOptional(item.id)}>
+                          Снять обязательность (оставить в архиве)
+                        </Button>}
+                      </li>
+                    );
+                  })}
                 </Stack>
               </Alert>
             )}

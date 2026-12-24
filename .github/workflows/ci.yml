@@ -63,6 +63,7 @@ jobs:
           node visual-interactive-editor-test.cjs
           node simulation-only-editor-test.cjs
           SIMULATION_ONLY_LESSON=files-workshop-test.clesson node simulation-only-editor-test.cjs
+            SIMULATION_ONLY_LESSON=files-workshop-hands-on-test.clesson node simulation-only-editor-test.cjs
           node codelab-trainer-progress-test.cjs
       - name: Frontend E2E suite (Chromium + FastAPI)
         run: npm run test:e2e

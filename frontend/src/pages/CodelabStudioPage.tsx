@@ -18,6 +18,7 @@ import Layout from '../components/Layout';
 import NotesEditor from '../components/NotesEditor';
 import { isInteractiveLecture, parseInteractiveLecture, validateLectureFields } from '../utils/interactiveLectureFormat';
 import InteractiveLectureEditor, { newInteractiveSource, validateInteractiveMarkup } from '../components/InteractiveLectureEditor';
+import VisualLecture, { importVisualLecture, isVisualLecture, MAX_VISUAL_LECTURE_BYTES } from '../components/VisualLecture';
 import { useAuth } from '../contexts/AuthContext';
 import { getEffectiveRole, hasPermission } from '../utils/permissions';
 import {
@@ -721,6 +722,11 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
   };
 
   const saveNode = async () => {
+    let preparedContent = nodeContent;
+    if (nodeDialog?.type === 'theory' && isVisualLecture(nodeContent)) {
+      try { preparedContent = importVisualLecture(nodeContent); }
+      catch (error) { setInteractiveImportError(error instanceof Error ? error.message : 'Неверная HTML-лекция'); return; }
+    }
     if (nodeDialog?.type === 'theory' && (interactiveSourceMode || isInteractiveLecture(nodeContent))) {
       try { if(new TextEncoder().encode(nodeContent).length>8_000_000)throw new Error('Размер интерактивного урока превышает 8 МБ.'); const lesson=parseInteractiveLecture(nodeContent);validateLectureFields(lesson);validateInteractiveMarkup(lesson); } catch (error) { setInteractiveImportError(error instanceof Error ? error.message : 'Неверный интерактивный формат'); return; }
     }
@@ -826,14 +832,14 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
         }
       } else if (nodeDialog.editing) {
         const patch: Record<string, unknown> = { title: nodeTitle };
-        if (nodeDialog.type === 'theory') patch.content = nodeContent;
+        if (nodeDialog.type === 'theory') patch.content = preparedContent;
         await api.updateItem(nodeDialog.editing.id, patch);
         onToast({ msg: 'Сохранено' });
       } else {
         await api.createItem(selected.id, {
           type: nodeDialog.type,
           title: nodeTitle,
-          content: nodeDialog.type === 'theory' ? nodeContent : undefined,
+          content: nodeDialog.type === 'theory' ? preparedContent : undefined,
           parent_id: nodeDialog.parentId,
           position: siblingCount(nodeDialog.parentId),
         });
@@ -1241,8 +1247,8 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
       <Dialog
         open={!!nodeDialog && nodeDialog.type !== 'task' && nodeDialog.type !== 'snap_task' && nodeDialog.type !== 'gdevelop_task' && nodeDialog.type !== 'turtle_task' && nodeDialog.type !== 'quiz' && nodeDialog.type !== 'oge_task' && nodeDialog.type !== 'ege_task'}
         onClose={() => setNodeDialog(null)} fullWidth
-        maxWidth={nodeDialog?.type === 'theory' && interactiveSourceMode ? 'lg' : nodeDialog?.type === 'theory' || nodeDialog?.type === 'project' ? 'md' : 'sm'}
-        fullScreen={narrowEditor && nodeDialog?.type === 'theory' && interactiveSourceMode}
+        maxWidth={nodeDialog?.type === 'theory' && (interactiveSourceMode || isVisualLecture(nodeContent)) ? 'lg' : nodeDialog?.type === 'theory' || nodeDialog?.type === 'project' ? 'md' : 'sm'}
+        fullScreen={narrowEditor && nodeDialog?.type === 'theory' && (interactiveSourceMode || isVisualLecture(nodeContent))}
       >
         <DialogTitle>
           {nodeDialog?.editing ? 'Редактирование' : STRUCTURAL_TYPE_SET.has(nodeDialog?.type || '')
@@ -1255,7 +1261,7 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
             <Stack spacing={1} sx={{ mb: 2 }}>
               <Box component={interactiveSourceMode || isInteractiveLecture(nodeContent) ? 'details' : 'div'} sx={{ minWidth: 0 }}>
                 {(interactiveSourceMode || isInteractiveLecture(nodeContent)) && <Typography component="summary" variant="body2" color="text.secondary" sx={{ cursor: 'pointer' }}>Дополнительные действия: импорт и экспорт</Typography>}
-                <Typography variant="caption" color="text.secondary">Интерактивный материал: загрузите файл .clesson с поддерживаемыми заданиями и встроенными растровыми иллюстрациями. Произвольный JavaScript не выполняется.</Typography>
+                <Typography variant="caption" color="text.secondary">Интерактивный материал: загрузите файл .clesson с поддерживаемыми заданиями и встроенными растровыми иллюстрациями. Произвольный JavaScript не выполняется. Для отдельной теории с фирменным оформлением используйте импорт HTML-лекции.</Typography>
               <Stack direction="row" flexWrap="wrap" gap={1} sx={{ mt: 1 }}>
                 <Button component="label" variant="outlined" disabled={itemDetailLoading}>Импорт .clesson
                   <input hidden type="file" accept=".clesson,.txt,application/json,text/plain" onChange={async e => {
@@ -1266,6 +1272,18 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
                       if(nodeContent.trim() && !window.confirm('Заменить текущий материал подготовленным интерактивным уроком?'))return;
                       setNodeContent(source);setInteractiveSourceMode(true);setInteractiveImportError('');
                     }catch(error){setInteractiveImportError(error instanceof Error?error.message:'Не удалось прочитать файл');}
+                  }}/>
+                </Button>
+                <Button component="label" variant="outlined" disabled={itemDetailLoading}>Импорт HTML-лекции
+                  <input hidden type="file" accept=".html,.htm,text/html" aria-label="Выбрать файл HTML-лекции" onChange={async e => {
+                    const file=e.target.files?.[0]; e.target.value=''; if(!file)return;
+                    try {
+                      if(!/\.html?$/i.test(file.name)) throw new Error('Выберите HTML-файл (.html или .htm).');
+                      if(file.size>MAX_VISUAL_LECTURE_BYTES) throw new Error('HTML-лекция превышает 4 МБ.');
+                      const prepared=importVisualLecture(await file.text());
+                      if(nodeContent.trim() && !window.confirm('Заменить текущий материал визуальной HTML-лекцией?')) return;
+                      setInteractiveSourceMode(false);setNodeContent(prepared);setInteractiveImportError('');
+                    } catch(error) {setInteractiveImportError(error instanceof Error?error.message:'Не удалось прочитать HTML-файл');}
                   }}/>
                 </Button>
                 {!interactiveSourceMode && !isInteractiveLecture(nodeContent) && <Button variant="outlined" disabled={itemDetailLoading} onClick={()=>{
@@ -1279,12 +1297,17 @@ function CoursesTab({ onToast }: { onToast: (t: Toast) => void }) {
               </Stack>
               </Box>
               {!!interactiveImportError&&<Alert severity="error">{interactiveImportError}</Alert>}
+              {isVisualLecture(nodeContent)&&!itemDetailLoading&&<>
+                <Alert severity="info">Визуальная HTML-лекция. Предпросмотр использует фирменное оформление; неподдерживаемые стили, скрипты и внешние ресурсы не сохраняются. Чтобы изменить материал, импортируйте обновлённый HTML-файл.</Alert>
+                <Box sx={{display:'flex',justifyContent:'flex-end'}}><Button color="warning" onClick={()=>{if(window.confirm('Заменить HTML-лекцию обычным пустым материалом?')){setInteractiveSourceMode(false);setNodeContent('');setInteractiveImportError('');}}}>Перейти к обычному материалу</Button></Box>
+                <VisualLecture content={nodeContent}/>
+              </> }
               {(interactiveSourceMode || isInteractiveLecture(nodeContent))&&<>
                 {!itemDetailLoading&&<InteractiveLectureEditor source={nodeContent} onChange={v=>{setNodeContent(v);setInteractiveImportError('');}}/>}
               </>}
             </Stack>
           )}
-          {(nodeDialog?.type === 'project' || (nodeDialog?.type === 'theory' && !interactiveSourceMode && !isInteractiveLecture(nodeContent))) && (
+          {(nodeDialog?.type === 'project' || (nodeDialog?.type === 'theory' && !interactiveSourceMode && !isInteractiveLecture(nodeContent) && !isVisualLecture(nodeContent))) && (
             <NotesEditor
               value={nodeContent}
               onChange={setNodeContent}

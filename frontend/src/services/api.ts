@@ -2775,7 +2775,7 @@ export const salesApi = {
     const response = await api.post('/api/sales/public/leads/expert-questionnaire', payload);
     return response.data;
   },
-  submitOgeInformatikaQuestionnaire: async (payload: {
+  submitExamInformatikaQuestionnaire: async (direction: 'oge-informatika' | 'ege-informatika', payload: {
     child_full_name: string;
     birth_date: string;
     child_phone: string;
@@ -2792,7 +2792,7 @@ export const salesApi = {
     comment?: string;
     source?: string;
   }): Promise<{ lead_id: number }> => {
-    const response = await api.post('/api/sales/public/leads/oge-informatika-questionnaire', payload);
+    const response = await api.post(`/api/sales/public/leads/${direction}-questionnaire`, payload);
     return response.data;
   },
   submitEgeTrialQuestionnaire: async (payload: {

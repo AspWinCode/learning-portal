@@ -1370,11 +1370,19 @@ async def submit_expert_questionnaire(
     response_model=OgeInformatikaQuestionnaireResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def submit_oge_informatika_questionnaire(
+@router.post(
+    "/public/leads/ege-informatika-questionnaire",
+    response_model=OgeInformatikaQuestionnaireResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def submit_exam_informatika_questionnaire(
     payload: OgeInformatikaQuestionnaireRequest,
     request: Request,
     db: Session = Depends(get_db),
 ):
+    is_ege = request.url.path.rstrip("/").endswith("/ege-informatika-questionnaire")
+    default_source = "Анкета ЕГЭ информатика" if is_ege else "Анкета ОГЭ информатика"
+    direction_tag = "direction:ege-informatika" if is_ege else "direction:oge-informatika"
     owner = (
         db.query(User)
         .filter(User.role.in_([UserRole.SALES, UserRole.OWNER, UserRole.ADMIN]))
@@ -1410,7 +1418,7 @@ async def submit_oge_informatika_questionnaire(
         parent_email=payload.parent_email,
         student_email=payload.student_email,
         comment=full_comment or None,
-        source=payload.source or "Анкета ОГЭ информатика",
+        source=payload.source or default_source,
         discount_type=DiscountType.NONE,
         discount_value=0.0,
         anketa_status="filled",
@@ -1445,14 +1453,14 @@ async def submit_oge_informatika_questionnaire(
         lead.school_name = payload.school_name or lead.school_name
         lead.school_class = payload.school_class or lead.school_class
         lead.comment = (f"{lead.comment}\n\n" if lead.comment else "") + full_comment if full_comment else lead.comment
-        lead.tags = sorted(set((lead.tags or []) + ["direction:oge-informatika"]))
+        lead.tags = sorted(set((lead.tags or []) + [direction_tag]))
         lead.questionnaire_filled = True
         if not lead.arrival_channel:
             lead.arrival_channel = "questionnaire"
         lead.questionnaire_data = questionnaire_data
         lead.student_card_id = card.id
         if not lead.source:
-            lead.source = payload.source or "Анкета ОГЭ информатика"
+            lead.source = payload.source or default_source
     else:
         lead = Lead(
             owner_id=owner.id,
@@ -1468,8 +1476,8 @@ async def submit_oge_informatika_questionnaire(
             school_name=payload.school_name,
             school_class=payload.school_class,
             comment=full_comment or None,
-            source=payload.source or "Анкета ОГЭ информатика",
-            tags=["direction:oge-informatika"],
+            source=payload.source or default_source,
+            tags=[direction_tag],
             status=LeadStatus.NEW,
             questionnaire_filled=True,
             arrival_channel="questionnaire",

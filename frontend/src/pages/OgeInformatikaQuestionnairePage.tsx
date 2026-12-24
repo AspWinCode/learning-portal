@@ -39,7 +39,8 @@ const emptyChild = (): ChildForm => ({
   school_class: '',
 });
 
-const OgeInformatikaQuestionnairePage: React.FC = () => {
+const OgeInformatikaQuestionnairePage: React.FC<{ exam?: 'ОГЭ' | 'ЕГЭ' }> = ({ exam = 'ОГЭ' }) => {
+  const direction = exam === 'ЕГЭ' ? 'ege-informatika' : 'oge-informatika';
   const [children, setChildren] = useState<ChildForm[]>([emptyChild()]);
   const [parent, setParent] = useState({
     parent_full_name: '',
@@ -133,7 +134,7 @@ const OgeInformatikaQuestionnairePage: React.FC = () => {
     if (childInvalid || !parentName || !parentPhone || !parentEmail) {
       setError('Пожалуйста, заполните все обязательные поля.');
       void salesApi.logQuestionnaireAttempt({
-        anketa_type: 'oge-informatika',
+        anketa_type: direction,
         reason: 'validation_failed',
         payload: { children: trimmedChildren, ...parent },
       });
@@ -144,7 +145,7 @@ const OgeInformatikaQuestionnairePage: React.FC = () => {
     let succeeded = 0;
     try {
       for (const child of trimmedChildren) {
-        await salesApi.submitOgeInformatikaQuestionnaire({
+        await salesApi.submitExamInformatikaQuestionnaire(direction, {
           child_full_name: child.child_full_name,
           birth_date: child.birth_date,
           child_phone: child.child_phone,
@@ -176,7 +177,7 @@ const OgeInformatikaQuestionnairePage: React.FC = () => {
         setError(extractApiError(err, 'Не удалось отправить анкету. Попробуйте ещё раз.'));
       }
       void salesApi.logQuestionnaireAttempt({
-        anketa_type: 'oge-informatika',
+        anketa_type: direction,
         reason: 'submit_error',
         payload: { children: trimmedChildren, ...parent, succeeded },
       });
@@ -196,7 +197,7 @@ const OgeInformatikaQuestionnairePage: React.FC = () => {
             {children.length > 1
               ? 'Анкеты на обоих детей успешно отправлены.'
               : 'Анкета успешно отправлена.'}{' '}
-            Менеджер свяжется с вами в ближайшее время, чтобы рассказать о подготовке к ОГЭ по
+            Менеджер свяжется с вами в ближайшее время, чтобы рассказать о подготовке к {exam} по
             информатике и подобрать формат обучения.
           </Typography>
         </Box>
@@ -297,11 +298,11 @@ const OgeInformatikaQuestionnairePage: React.FC = () => {
     <Container maxWidth="sm">
       <Box sx={{ py: 6 }}>
         <Typography variant="h4" gutterBottom>
-          Подготовка к ОГЭ по информатике
+          Подготовка к {exam} по информатике
         </Typography>
         <Typography variant="body1" sx={{ mb: 3 }}>
           Заполните, пожалуйста, анкету. Это поможет нам связаться с вами и подобрать подходящий
-          формат подготовки к ОГЭ по информатике. Если хотите записать сразу двоих детей —
+          формат подготовки к {exam} по информатике. Если хотите записать сразу двоих детей —
           добавьте второго ниже, данные родителя указывать повторно не нужно.
         </Typography>
 

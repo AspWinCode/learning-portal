@@ -318,6 +318,7 @@ function App() {
             <Route path="/anketa/ekspert" element={<ExpertQuestionnairePage />} />
             <Route path="/anketa/ege-trial" element={<EgeTrialQuestionnairePage />} />
             <Route path="/anketa/oge-informatika" element={<OgeInformatikaQuestionnairePage />} />
+            <Route path="/anketa/ege-informatika" element={<OgeInformatikaQuestionnairePage exam="ЕГЭ" />} />
             <Route path="/anketa/student/:questionnaireId" element={<PublicStudentQuestionnairePage />} />
             <Route path="/anketa/istoriya-uspeha" element={<StudentSuccessStoryPage />} />
             <Route path="/anketa/lego-leninets" element={<LegoQuestionnairePage />} />

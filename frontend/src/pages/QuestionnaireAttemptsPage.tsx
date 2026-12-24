@@ -26,6 +26,7 @@ const ANKETA_TYPE_LABELS: Record<string, string> = {
   programmist: 'Программист',
   expert: 'Эксперт',
   'oge-informatika': 'ОГЭ информатика',
+  'ege-informatika': 'ЕГЭ информатика',
 };
 
 const REASON_LABELS: Record<string, string> = {

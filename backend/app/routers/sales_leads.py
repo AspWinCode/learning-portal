@@ -11,6 +11,7 @@ from sqlalchemy import Text, cast, func, or_, update as sa_update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app import auth
+from app.services.questionnaire_cards import resolve_questionnaire
 from app.database import get_db
 from app.models import (
     Abonement,
@@ -242,29 +243,6 @@ def _find_existing_lead(
     if not conditions:
         return None
     return db.query(Lead).filter(or_(*conditions)).order_by(Lead.id.asc()).first()
-
-
-def _same_child(existing_name: Optional[str], new_name: Optional[str]) -> bool:
-    a = (existing_name or "").strip().casefold()
-    b = (new_name or "").strip().casefold()
-    return not a or a == b
-
-
-def _find_existing_lead_for_child(
-    db: Session,
-    *,
-    phone_normalized: Optional[str] = None,
-    email: Optional[str] = None,
-    child_full_name: Optional[str] = None,
-) -> Optional[Lead]:
-    """Как _find_existing_lead, но не переиспользует чужой лид: если по этому
-    телефону/email уже есть лид с ДРУГИМ ребёнком (например, родитель уже
-    записывал одного ребёнка и сейчас анкетирует второго), создаём новый лид,
-    а не затираем существующий чужими данными."""
-    existing_lead = _find_existing_lead(db, phone_normalized=phone_normalized, email=email)
-    if existing_lead and not _same_child(existing_lead.child_full_name, child_full_name):
-        return None
-    return existing_lead
 
 
 def _add_activity(
@@ -729,25 +707,17 @@ async def submit_specialist_questionnaire(
     questionnaire_data = payload.model_dump(mode="json")
     phone_norm = normalize_phone(payload.parent_phone or payload.child_phone or "") or None
 
-    db.add(card)
+    card, existing_lead = await resolve_questionnaire(db, card)
     db.flush()
-    sync_student_card_person(db, card)
-
-    # Ищем уже существующий лид по телефону ИЛИ email — чтобы не плодить дубли,
-    # если человек уже приходил (вручную, с другой анкеты или другого источника).
-    existing_lead = _find_existing_lead_for_child(
-        db,
-        phone_normalized=phone_norm,
-        email=payload.parent_email or payload.student_email,
-        child_full_name=payload.child_full_name,
-    )
+    if not card.person_id:
+        sync_student_card_person(db, card)
     if existing_lead:
         lead = existing_lead
         lead.contact_name = payload.parent_full_name
         lead.phone = payload.parent_phone
-        lead.phone_normalized = lead.phone_normalized or phone_norm
+        lead.phone_normalized = phone_norm or lead.phone_normalized
         lead.parent_full_name = payload.parent_full_name
-        lead.child_full_name = payload.child_full_name
+        lead.child_full_name = card.student_full_name
         lead.parent_phone = payload.parent_phone
         lead.child_phone = payload.child_phone
         lead.email = payload.parent_email or payload.student_email or lead.email
@@ -827,18 +797,15 @@ async def submit_ege_trial_questionnaire(
     questionnaire_data = payload.model_dump(mode="json")
     phone_norm = normalize_phone(payload.phone or "") or None
 
-    db.add(card)
+    card, existing_lead = await resolve_questionnaire(db, card, trial=True)
     db.flush()
-    sync_student_card_person(db, card)
-
-    # Ищем уже существующий лид по телефону (у этой анкеты нет email) — чтобы не
-    # плодить дубли, если человек уже приходил вручную или с другой анкеты/источника.
-    existing_lead = _find_existing_lead(db, phone_normalized=phone_norm)
+    if not card.person_id:
+        sync_student_card_person(db, card)
     if existing_lead:
         lead = existing_lead
         lead.contact_name = payload.full_name
         lead.phone = payload.phone
-        lead.phone_normalized = lead.phone_normalized or phone_norm
+        lead.phone_normalized = phone_norm or lead.phone_normalized
         lead.parent_full_name = payload.full_name
         lead.child_full_name = payload.full_name
         lead.parent_phone = payload.phone
@@ -933,27 +900,18 @@ async def submit_individual_lessons_questionnaire(
         discount_value=0.0,
         anketa_status="filled",
     )
-    db.add(card)
-    db.flush()
-    sync_student_card_person(db, card)
-
     questionnaire_data = payload.model_dump(mode="json")
-
-    # Ищем уже существующий лид по телефону ИЛИ email — чтобы не плодить дубли,
-    # если человек уже приходил (вручную, с другой анкеты или другого источника).
-    existing_lead = _find_existing_lead_for_child(
-        db,
-        phone_normalized=phone_norm,
-        email=payload.parent_email or payload.student_email,
-        child_full_name=payload.child_full_name,
-    )
+    card, existing_lead = await resolve_questionnaire(db, card)
+    db.flush()
+    if not card.person_id:
+        sync_student_card_person(db, card)
     if existing_lead:
         lead = existing_lead
         lead.parent_full_name = payload.parent_full_name
         lead.contact_name = payload.parent_full_name
-        lead.child_full_name = payload.child_full_name
+        lead.child_full_name = card.student_full_name
         lead.phone = payload.parent_phone
-        lead.phone_normalized = lead.phone_normalized or phone_norm
+        lead.phone_normalized = phone_norm or lead.phone_normalized
         lead.parent_phone = payload.parent_phone
         lead.child_phone = payload.child_phone
         lead.email = payload.parent_email or payload.student_email or lead.email
@@ -1056,25 +1014,17 @@ async def submit_pixelforge_questionnaire(
     questionnaire_data = payload.model_dump(mode="json")
     phone_norm = normalize_phone(payload.parent_phone or payload.child_phone or "") or None
 
-    db.add(card)
+    card, existing_lead = await resolve_questionnaire(db, card)
     db.flush()
-    sync_student_card_person(db, card)
-
-    # Ищем уже существующий лид по телефону ИЛИ email — чтобы не плодить дубли,
-    # если человек уже приходил (вручную, с другой анкеты или другого источника).
-    existing_lead = _find_existing_lead_for_child(
-        db,
-        phone_normalized=phone_norm,
-        email=payload.parent_email or payload.student_email,
-        child_full_name=payload.child_full_name,
-    )
+    if not card.person_id:
+        sync_student_card_person(db, card)
     if existing_lead:
         lead = existing_lead
         lead.contact_name = payload.parent_full_name
         lead.phone = payload.parent_phone
-        lead.phone_normalized = lead.phone_normalized or phone_norm
+        lead.phone_normalized = phone_norm or lead.phone_normalized
         lead.parent_full_name = payload.parent_full_name
-        lead.child_full_name = payload.child_full_name
+        lead.child_full_name = card.student_full_name
         lead.parent_phone = payload.parent_phone
         lead.child_phone = payload.child_phone
         lead.email = payload.parent_email or payload.student_email or lead.email
@@ -1177,25 +1127,17 @@ async def submit_programmer_questionnaire(
     questionnaire_data = payload.model_dump(mode="json")
     phone_norm = normalize_phone(payload.parent_phone or payload.child_phone or "") or None
 
-    db.add(card)
+    card, existing_lead = await resolve_questionnaire(db, card)
     db.flush()
-    sync_student_card_person(db, card)
-
-    # Ищем уже существующий лид по телефону ИЛИ email — чтобы не плодить дубли,
-    # если человек уже приходил (вручную, с другой анкеты или другого источника).
-    existing_lead = _find_existing_lead_for_child(
-        db,
-        phone_normalized=phone_norm,
-        email=payload.parent_email or payload.student_email,
-        child_full_name=payload.child_full_name,
-    )
+    if not card.person_id:
+        sync_student_card_person(db, card)
     if existing_lead:
         lead = existing_lead
         lead.contact_name = payload.parent_full_name
         lead.phone = payload.parent_phone
-        lead.phone_normalized = lead.phone_normalized or phone_norm
+        lead.phone_normalized = phone_norm or lead.phone_normalized
         lead.parent_full_name = payload.parent_full_name
-        lead.child_full_name = payload.child_full_name
+        lead.child_full_name = card.student_full_name
         lead.parent_phone = payload.parent_phone
         lead.child_phone = payload.child_phone
         lead.email = payload.parent_email or payload.student_email or lead.email
@@ -1298,25 +1240,17 @@ async def submit_expert_questionnaire(
     questionnaire_data = payload.model_dump(mode="json")
     phone_norm = normalize_phone(payload.parent_phone or payload.child_phone or "") or None
 
-    db.add(card)
+    card, existing_lead = await resolve_questionnaire(db, card)
     db.flush()
-    sync_student_card_person(db, card)
-
-    # Ищем уже существующий лид по телефону ИЛИ email — чтобы не плодить дубли,
-    # если человек уже приходил (вручную, с другой анкеты или другого источника).
-    existing_lead = _find_existing_lead_for_child(
-        db,
-        phone_normalized=phone_norm,
-        email=payload.parent_email or payload.student_email,
-        child_full_name=payload.child_full_name,
-    )
+    if not card.person_id:
+        sync_student_card_person(db, card)
     if existing_lead:
         lead = existing_lead
         lead.contact_name = payload.parent_full_name
         lead.phone = payload.parent_phone
-        lead.phone_normalized = lead.phone_normalized or phone_norm
+        lead.phone_normalized = phone_norm or lead.phone_normalized
         lead.parent_full_name = payload.parent_full_name
-        lead.child_full_name = payload.child_full_name
+        lead.child_full_name = card.student_full_name
         lead.parent_phone = payload.parent_phone
         lead.child_phone = payload.child_phone
         lead.email = payload.parent_email or payload.student_email or lead.email
@@ -1427,25 +1361,17 @@ async def submit_exam_informatika_questionnaire(
     questionnaire_data = payload.model_dump(mode="json")
     phone_norm = normalize_phone(payload.parent_phone or payload.child_phone or "") or None
 
-    db.add(card)
+    card, existing_lead = await resolve_questionnaire(db, card)
     db.flush()
-    sync_student_card_person(db, card)
-
-    # Ищем уже существующий лид по телефону ИЛИ email — чтобы не плодить дубли,
-    # если человек уже приходил (вручную, с другой анкеты или другого источника).
-    existing_lead = _find_existing_lead_for_child(
-        db,
-        phone_normalized=phone_norm,
-        email=payload.parent_email or payload.student_email,
-        child_full_name=payload.child_full_name,
-    )
+    if not card.person_id:
+        sync_student_card_person(db, card)
     if existing_lead:
         lead = existing_lead
         lead.contact_name = payload.parent_full_name
         lead.phone = payload.parent_phone
-        lead.phone_normalized = lead.phone_normalized or phone_norm
+        lead.phone_normalized = phone_norm or lead.phone_normalized
         lead.parent_full_name = payload.parent_full_name
-        lead.child_full_name = payload.child_full_name
+        lead.child_full_name = card.student_full_name
         lead.parent_phone = payload.parent_phone
         lead.child_phone = payload.child_phone
         lead.email = payload.parent_email or payload.student_email or lead.email

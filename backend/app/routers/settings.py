@@ -10,6 +10,7 @@ import os
 import re
 from uuid import uuid4
 
+from app.services.questionnaire_cards import resolve_questionnaire
 from app.database import get_db
 from app import auth
 from app.models import AppSetting, LeadStatus, OwnerWorkspaceNotification, OwnerWorkspaceWebPushSubscription, StudentCard, User, UserRole
@@ -1511,7 +1512,7 @@ async def submit_public_student_questionnaire(
         anketa_status="filled",
         archived=False,
     )
-    db.add(card)
+    card, _ = await resolve_questionnaire(db, card)
     db.commit()
     db.refresh(card)
     log_action(db, None, "submit", "student_card", card.id, {"questionnaire_id": questionnaire_id, "source": card.source})
